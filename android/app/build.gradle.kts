@@ -1,7 +1,15 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// The key and its password stay on the developer's laptop (android/keystore/, not on GitHub).
+val signing = Properties().apply {
+    val f = rootProject.file("keystore/signing.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
 }
 
 android {
@@ -30,9 +38,9 @@ android {
     signingConfigs {
         create("release") {
             storeFile = file("../keystore/vault.jks")
-            storePassword = "vaultvault"
-            keyAlias = "vault"
-            keyPassword = "vaultvault"
+            storePassword = signing.getProperty("storePassword")
+            keyAlias = signing.getProperty("keyAlias")
+            keyPassword = signing.getProperty("keyPassword")
         }
     }
 

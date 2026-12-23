@@ -12,7 +12,7 @@ The app was first called Vault, so the code and the notes below still use that n
 
 ## Not in this repository
 
-- **The signing key** (`android/keystore/vault.jks`). Release builds need it.
+- **The signing key** (`android/keystore/vault.jks`). Release builds need it, plus `android/keystore/signing.properties` with `storePassword`, `keyAlias` and `keyPassword`.
 - **The LibreOffice engine**, because it is too big for GitHub. Download the F-Droid APK named in `engine/prepare.sh` into `engine/dl/`, then run the script before building.
 
 ---

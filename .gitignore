@@ -1,6 +1,7 @@
 # Signing key: never upload. Updates only install when signed with it, so keep a backup.
 *.jks
 *.keystore
+android/keystore/
 android/local.properties
 
 # Private working notes
