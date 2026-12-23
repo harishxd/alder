@@ -1,0 +1,4 @@
+# Pre-compile all of Vault's own code at install time, so screens, scrolling and
+# transitions never run slow, not-yet-optimized code on their first uses.
+HSPLcom/harish/vault/**->**(**)**
+Lcom/harish/vault/**;

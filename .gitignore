@@ -1,0 +1,25 @@
+# Signing key: never upload. Updates only install when signed with it, so keep a backup.
+*.jks
+*.keystore
+android/local.properties
+
+# Private working notes
+obsidian.md
+
+# Build output and tools
+build/
+.gradle/
+.kotlin/
+.idea/
+.venv/
+__pycache__/
+
+# LibreOffice engine: too big for GitHub. Made by engine/prepare.sh
+engine/dl/
+engine/assets/
+engine/jni-*/
+engine/x-*/
+
+# APKs are on the Releases page
+*.apk
+old-versions/

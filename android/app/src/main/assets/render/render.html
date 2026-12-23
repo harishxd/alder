@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=6, user-scalable=yes">
+<style>
+  html, body { margin: 0; padding: 0; background: #1a1a1f; -webkit-text-size-adjust: 100%; }
+  #msg { color: #c9c9d1; font: 15px sans-serif; text-align: center; padding: 40vh 24px 0; }
+  #out { padding: 0; }
+  /* Word: pages as white sheets, scaled to the screen width by fit() */
+  .docx-wrapper { background: transparent !important; padding: 8px 0 !important; }
+  .docx-wrapper > section.docx { margin: 0 auto 10px !important; box-shadow: 0 1px 4px rgba(0,0,0,.5) !important; }
+  /* Excel */
+  .sheet { background: #fff; margin: 8px; border-radius: 6px; overflow-x: auto; }
+  .sheet h3 { font: 600 14px sans-serif; margin: 0; padding: 10px 12px; background: #f1f1f4; color: #222; position: sticky; left: 0; }
+  .sheet table { border-collapse: collapse; font: 13px sans-serif; color: #111; }
+  .sheet td { border: 1px solid #d7d7dd; padding: 4px 7px; white-space: nowrap; }
+  .sheet tr:first-child td { background: #f7f7fa; font-weight: 600; }
+  /* PowerPoint */
+  .pptx-preview-wrapper { background: transparent !important; overflow: visible !important; height: auto !important; }
+  .pptx-preview-slide-wrapper { margin: 8px auto !important; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+</style>
+</head>
+<body>
+<div id="msg">Rebuilding on your phone…</div>
+<div id="out"></div>
+<script src="jszip.min.js"></script>
+<script src="docx-preview.min.js"></script>
+<script src="xlsx.full.min.js"></script>
+<script src="pptx-preview.umd.js"></script>
+<script>
+// Renders the original document (served by the app at /doc) entirely on the phone.
+const ext = new URLSearchParams(location.search).get("ext");
+const out = document.getElementById("out");
+const msg = document.getElementById("msg");
+const say = t => { msg.textContent = t; msg.style.display = t ? "block" : "none"; };
+const done = ok => { try { Vault.done(ok); } catch (e) {} };
+
+// Pages/slides are laid out at their real size; shrink everything to fit the phone screen width
+// (pinch to zoom back in). Excel stays full size and scrolls sideways instead.
+function fit() {
+  out.style.zoom = 1;
+  const pages = [...out.querySelectorAll("section.docx, .pptx-preview-slide-wrapper")];
+  if (!pages.length) return;
+  const w = Math.max(...pages.map(e => e.offsetWidth + 16));
+  const s = Math.min(1, window.innerWidth / w);
+  if (s < 0.999) out.style.zoom = s;
+}
+
+async function run() {
+  const buf = await (await fetch("/doc")).arrayBuffer();
+  if (ext === "docx") {
+    await docx.renderAsync(buf, out, null, {
+      inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: true,
+      experimental: true, useBase64URL: true, renderHeaders: true, renderFooters: true,
+    });
+  } else if (["xlsx", "xlsm", "xls", "ods", "csv"].includes(ext)) {
+    const wb = XLSX.read(new Uint8Array(buf), { type: "array", cellDates: true });
+    for (const name of wb.SheetNames) {
+      const box = document.createElement("div");
+      box.className = "sheet";
+      const h = document.createElement("h3");
+      h.textContent = name;
+      box.appendChild(h);
+      box.insertAdjacentHTML("beforeend", XLSX.utils.sheet_to_html(wb.Sheets[name], { header: "", footer: "" }));
+      out.appendChild(box);
+    }
+  } else if (ext === "pptx") {
+    const w = window.innerWidth - 16;
+    const p = pptxPreview.init(out, { width: w, height: Math.round(w * 9 / 16), mode: "list" });
+    await p.preview(buf);
+  } else {
+    throw new Error("unsupported");
+  }
+  if (ext === "docx" || ext === "pptx") { fit(); window.addEventListener("resize", fit); }
+  say("");
+  done(true);
+}
+run().catch(e => {
+  console.log("render failed: " + e);
+  say(ext === "doc" || ext === "ppt"
+    ? "This is an old Office format the phone can't rebuild. Use “Open with” to view it in another app."
+    : "Couldn't rebuild this file on the phone. Use “Open with” to view it in another app.");
+  done(false);
+});
+</script>
+</body>
+</html>
