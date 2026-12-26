@@ -50,27 +50,69 @@ LIBRARY_EXTS = DOC_EXTS | IMAGE_EXTS
 PARTIAL_MARKERS = (".crdownload", ".part", ".partial", ".tmp", ".download")
 STABLE_SECONDS = 8          # a file must be unchanged this long before we touch it
 
-CATEGORIES = [
-    "Exams & Results",
-    "Timetables",
-    "Circulars & Notices",
-    "Question Papers",
-    "Notes & Study Material",
-    "Assignments & Lab",
-    "Syllabus",
-    "Certificates",
-    "Fees & Payments",
-    "Forms & Applications",
-    "Placements & Internships",
-    "Events & Clubs",
-    "Personal",
-    "Other",
-]
+# School subjects come first; everything that belongs to one (question banks, notes, lab work, syllabus) goes there.
+SUBJECTS = {
+    "Mathematics": "maths, applied mathematics, linear algebra, calculus, MATLAB lab",
+    "Chemistry": "applied chemistry, materials, batteries, corrosion, sensors, green chemistry",
+    "EC": "electronics: diodes, rectifiers, op-amps, digital electronics, embedded systems, Multisim",
+    "AI": "artificial intelligence, machine learning, search algorithms, computer vision, NLP",
+    "C Programming": "programming in C (POP / PIC), pointers, arrays, structures, stack and queue in C",
+    "Kannada": "Samskrutika Kannada, Balake Kannada",
+    "Design Thinking": "design thinking and tinkering lab, Tinkercad",
+    "Other Subjects": "any other subject: biology, physics, DSA, C++, web development, English...",
+}
+# What a document inside a subject is. The phone app shows these as filters.
+TYPES = ["Question Banks", "Notes", "Lab & Assignments", "Syllabus"]
+
+OTHER_CATEGORIES = {
+    "Timetables": "class timetables, exam and test schedules, calendar of events, bus timings",
+    "Exams & Results": "seating arrangements, room allotments, marks cards, results",
+    "Courses & Certificates": "Coursera and other online courses, any certificate",
+    "Circulars & Notices": "official college circulars, notices, regulations, holidays",
+    "Projects & Hackathons": "the student's project reports and slides, ideathons, hackathons, problem statements",
+    "Events & Clubs": "clubs, workshops, posters, event schedules",
+    "Student Lists": "mentor-mentee lists, section and batch lists, team and contact lists",
+    "Admissions": "CET, COMEDK, KEA, PUC: applications, rank cards, options, cutoffs",
+    "Fees & Payments": "fees, invoices, receipts, scholarships",
+    "Forms & Applications": "forms, templates and applications to fill in",
+    "Placements & Internships": "resumes, internships, jobs",
+    "Personal": "identity documents, complaints, private papers",
+    "Other": "nothing else fits",
+}
+CATEGORIES = [*SUBJECTS, *OTHER_CATEGORIES]
+
+# Folders made by hand keep their place on disk; the app shows them under the subject's name.
+FOLDER_ALIASES = {
+    "maths": "Mathematics", "math": "Mathematics", "mathematics": "Mathematics",
+    "chemistry": "Chemistry", "ec": "EC", "electronics": "EC", "ai": "AI",
+    "c programming": "C Programming", "kannada": "Kannada",
+}
+
+
+# Folders of the first version, before documents were sorted by subject. A file saved into one again (an editor
+# that still had it open) is sorted by its contents.
+OLD_SORTED = {"Notes & Study Material", "Assignments & Lab", "Question Papers", "Syllabus", "Certificates"}
+
+
+def _mixed_folders() -> set[str]:
+    """Hand-made folders with a bit of everything: each file in them is sorted by what it is, without moving it.
+    One name per line in DATA/mixed-folders.txt."""
+    try:
+        return {x.strip().lower() for x in (DATA / "mixed-folders.txt").read_text(encoding="utf-8").splitlines() if x.strip()}
+    except OSError:
+        return set()
+
+
+MIXED_FOLDERS = _mixed_folders()
 
 CLAUDE_BIN = os.environ.get("VAULT_CLAUDE", str(HOME / ".local/bin/claude"))
 CLAUDE_MODEL = os.environ.get("VAULT_CLAUDE_MODEL", "haiku")
 NAMING_BATCH = 6            # files named per Claude call
 NAMING_CHARS = 3500         # text per file sent to Claude for naming
 
+KEYWORD_CHARS = 60_000      # text per study document Claude reads to write its hidden search keywords (nearly always all of it)
+KEYWORD_CHARS_OTHER = 8000  # the same for lists, circulars and so on, where the start says it all
+KEYWORD_BATCH_CHARS = 90_000
+KEYWORD_CALLS = 2           # Claude calls per pass, so new files never wait behind a long queue
 PHONE_TEXT_CHARS = 60_000   # text per file stored in the phone's search index
 POLL_SECONDS = 20

@@ -59,6 +59,8 @@ def extract_text(path: Path) -> str:
             return ocr_image_bytes(path.read_bytes())
         if ext in (".odt", ".ods", ".odp"):
             return _odf_text(path)
+    except ImportError:
+        raise  # a broken install, not a broken file: never name documents without reading them
     except Exception as e:  # noqa: BLE001
         log.warning("Could not read %s: %s", path.name, e)
     return ""  # .doc / .ppt / .rtf and broken files: indexed by name only

@@ -10,6 +10,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import time
 from datetime import datetime
@@ -20,6 +21,9 @@ from . import config, db, extract, namer
 log = logging.getLogger("vault")
 
 _claude_backoff_until = 0.0
+# Library files that are exact copies of an indexed one (found by scan_library).
+_copies: set[str] = set()
+_hashes: dict[tuple, str] = {}
 
 
 # ---------------------------------------------------------------- helpers
@@ -61,12 +65,33 @@ def rel(p: Path) -> str:
 
 
 def category_from_path(relpath: str) -> str:
+    """The folder a file belongs to by where it lies, or "" when only its contents can tell."""
     parts = relpath.split("/")
-    if len(parts) >= 3 and parts[0] == config.SORTED.name and not parts[1].startswith("_"):
-        return parts[1]
-    if len(parts) >= 2 and parts[0] != config.SORTED.name:
-        return parts[0]
-    return "College stuff"
+    if parts[0] == config.SORTED.name:
+        if len(parts) < 3 or parts[1] in config.OLD_SORTED:
+            return ""
+        return "New" if parts[1].startswith("_") else parts[1]
+    if len(parts) < 2 or parts[0].lower() in config.MIXED_FOLDERS:
+        return ""
+    return config.FOLDER_ALIASES.get(parts[0].lower(), parts[0])
+
+
+_TYPE_WORDS = [
+    ("Question Banks", r"question|\bqb\d*\b|\bpyq|previous year|important q"),
+    ("Syllabus", r"syllabus|course content"),
+    ("Lab & Assignments", r"\blab\b|manual|assignment|experiment|\baba\b|activity based|worksheet|programs\b|report"),
+]
+
+
+def guess_type(category: str, name: str) -> str:
+    if category not in config.SUBJECTS:
+        return ""
+    name = name.replace("_", " ")
+    return next((t for t, rx in _TYPE_WORDS if re.search(rx, name, re.I)), "Notes")
+
+
+def title_from_stem(stem: str) -> str:
+    return re.sub(r"^\d{4}-\d{2}-\d{2} ", "", stem)
 
 
 @contextlib.contextmanager
@@ -161,6 +186,7 @@ def scan_library(con) -> int:
     """Index every file in the Library; follow renames/moves; drop deleted files."""
     config.LIBRARY.mkdir(parents=True, exist_ok=True)
     present: set[str] = set()
+    _copies.clear()
     changed = 0
     for root, dirs, files in os.walk(config.LIBRARY):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
@@ -178,16 +204,24 @@ def scan_library(con) -> int:
                 if row:
                     present.add(r)
                 continue
-            digest = sha256(p)
-            same = con.execute("SELECT id, path, named FROM docs WHERE sha=?", (digest,)).fetchone()
+            # Remembered while the program runs: exact copies come by here on every pass.
+            stamp = (r, st.st_size, st.st_mtime)
+            digest = _hashes.get(stamp) or _hashes.setdefault(stamp, sha256(p))
+            same = con.execute("SELECT id, path, named, title, category, doctype FROM docs WHERE sha=?", (digest,)).fetchone()
             if same:
                 if same["path"] != r and (config.LIBRARY / same["path"]).exists():
+                    _copies.add(r)
                     continue  # duplicate copy of a file already indexed elsewhere: skip it
-                # Moved or renamed (on the phone or laptop): follow it.
-                cat = category_from_path(r)
+                # Moved or renamed (on the phone or laptop): follow it, and take over the new name.
+                old, title, cat = Path(same["path"]), same["title"], same["category"]
+                if p.stem != old.stem:
+                    title = title_from_stem(p.stem)
+                if Path(r).parent != old.parent:
+                    cat = category_from_path(r) or cat
+                kind = same["doctype"] if cat == same["category"] else guess_type(cat, title)
                 con.execute(
-                    "UPDATE docs SET path=?, size=?, mtime=?, category=CASE WHEN named=1 THEN ? ELSE category END WHERE id=?",
-                    (r, st.st_size, st.st_mtime, cat, same["id"]),
+                    "UPDATE docs SET path=?, size=?, mtime=?, title=?, category=?, doctype=? WHERE id=?",
+                    (r, st.st_size, st.st_mtime, title, cat, kind, same["id"]),
                 )
                 present.add(r)
                 changed += 1
@@ -195,12 +229,23 @@ def scan_library(con) -> int:
             if row:  # same path, new content
                 con.execute("DELETE FROM docs WHERE id=?", (row["id"],))
             waiting = p.parent == config.UNSORTED
+            # Back from the phone's bin: it keeps the name and folder it had.
+            was = con.execute("SELECT * FROM gone WHERE sha=?", (digest,)).fetchone()
+            cat = "New" if waiting else category_from_path(r)
+            if was:
+                waiting = False
+                con.execute("DELETE FROM gone WHERE sha=?", (digest,))
+                cat = cat if cat not in ("", "New") else was["category"]
+            title = was["title"] if was else p.stem
             con.execute(
-                "INSERT INTO docs (sha,path,ext,size,mtime,source,original_name,title,category,"
-                "summary,named,added,text) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (digest, r, p.suffix.lower(), st.st_size, st.st_mtime, "Library", p.name,
-                 p.stem, "New" if waiting else category_from_path(r), "",
-                 0 if waiting else 1, st.st_mtime, extract.extract_text(p)),
+                "INSERT INTO docs (sha,path,ext,size,mtime,source,original_name,title,category,doctype,"
+                "summary,named,added,text,keywords) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (digest, r, p.suffix.lower(), st.st_size, st.st_mtime, was["source"] if was else "Library",
+                 was["original_name"] if was else p.name, title, cat,
+                 was["doctype"] if was and was["category"] == cat else guess_type(cat, title),
+                 was["summary"] if was else "", 0 if waiting else 1,
+                 was["added"] if was else st.st_mtime, was["text"] if was else extract.extract_text(p),
+                 was["keywords"] if was else ""),
             )
             con.commit()
             present.add(r)
@@ -209,6 +254,10 @@ def scan_library(con) -> int:
 
     for row in con.execute("SELECT id, path FROM docs").fetchall():
         if row["path"] not in present and not (config.LIBRARY / row["path"]).exists():
+            con.execute(
+                "INSERT OR REPLACE INTO gone (sha, title, category, doctype, summary, source, original_name, added, text, at,"
+                " keywords) SELECT sha, title, category, doctype, summary, source, original_name,"
+                " added, text, ?, keywords FROM docs WHERE id=? AND named=1", (db.now(), row["id"]))
             con.execute("DELETE FROM docs WHERE id=?", (row["id"],))
             changed += 1
             log.info("Removed (deleted) %s", row["path"])
@@ -246,8 +295,8 @@ def name_pending(con) -> int:
             shutil.move(src, dest)
             st = dest.stat()
             con.execute(
-                "UPDATE docs SET path=?, title=?, category=?, summary=?, named=1, size=?, mtime=? WHERE id=?",
-                (rel(dest), n.title, n.category, n.summary, st.st_size, st.st_mtime, r["id"]),
+                "UPDATE docs SET path=?, title=?, category=?, doctype=?, summary=?, named=1, size=?, mtime=? WHERE id=?",
+                (rel(dest), n.title, n.category, n.doctype, n.summary, st.st_size, st.st_mtime, r["id"]),
             )
             con.commit()
             done += 1
@@ -255,6 +304,80 @@ def name_pending(con) -> int:
     with contextlib.suppress(OSError):
         if config.UNSORTED.exists() and not any(config.UNSORTED.iterdir()):
             config.UNSORTED.rmdir()
+    return done
+
+
+def sort_in_place(con) -> int:
+    """Files lying in a mixed folder (or loose in the library): find out what they are, leave them where they are."""
+    global _claude_backoff_until
+    if time.time() < _claude_backoff_until:
+        return 0
+    rows = con.execute("SELECT id, original_name, text FROM docs WHERE named=1 AND category='' ORDER BY id").fetchall()
+    done = 0
+    for i in range(0, len(rows), config.NAMING_BATCH):
+        batch = rows[i : i + config.NAMING_BATCH]
+        try:
+            names = namer.name_batch([(str(r["id"]), r["original_name"], r["text"]) for r in batch])
+        except namer.ClaudeUnavailable as e:
+            log.warning("Claude sorting unavailable, will retry in 10 min: %s", e)
+            _claude_backoff_until = time.time() + 600
+            break
+        for r in batch:
+            n = names.get(str(r["id"]))
+            # No answer for this one: file it under Other rather than asking again every 20 seconds.
+            con.execute("UPDATE docs SET category=?, doctype=?, summary=? WHERE id=?",
+                        (n.category, n.doctype, n.summary, r["id"]) if n else ("Other", "", "", r["id"]))
+            con.commit()
+            done += 1
+    return done
+
+
+def to_read(category: str, text: str) -> str:
+    """What Claude reads for the keywords: the whole document, or parts from all over it when it is a very long one."""
+    text = re.sub(r"[ \t]+", " ", re.sub(r"\s*\n\s*", "\n", text or "")).strip()
+    limit = config.KEYWORD_CHARS if category in config.SUBJECTS else config.KEYWORD_CHARS_OTHER
+    if len(text) <= limit:
+        return text
+    n = 12
+    piece, step = limit // n, len(text) / n
+    return "\n[...]\n".join(text[int(i * step) : int(i * step) + piece] for i in range(n))
+
+
+def write_keywords(con, calls: int = config.KEYWORD_CALLS) -> int:
+    """Hidden search words for every document that has none yet, newest first; the rest follow in the next passes."""
+    global _claude_backoff_until
+    done = 0
+    for _ in range(calls):
+        if time.time() < _claude_backoff_until:
+            break
+        rows = con.execute(
+            "SELECT id, title, category, text, keywords_asked FROM docs WHERE keywords='' AND named=1 AND category<>''"
+            " AND keywords_asked<3 ORDER BY keywords_asked, added DESC LIMIT 8"
+        ).fetchall()
+        batch, size = [], 0
+        for r in rows:
+            text = to_read(r["category"], r["text"])
+            if batch and (size + len(text) > config.KEYWORD_BATCH_CHARS or r["keywords_asked"]):
+                break
+            batch.append((str(r["id"]), r["title"], r["category"], text))
+            size += len(text)
+            if r["keywords_asked"]:
+                break  # went wrong before: on its own this time
+        if not batch:
+            break
+        try:
+            words = namer.keywords_batch(batch)
+        except namer.BadAnswer as e:
+            log.warning("Keywords: unusable answer (%s)", e)
+            words = {}
+        except namer.ClaudeUnavailable as e:
+            log.warning("Claude keywords unavailable, will retry in 10 min: %s", e)
+            _claude_backoff_until = time.time() + 600
+            break
+        for i, *_rest in batch:
+            con.execute("UPDATE docs SET keywords=?, keywords_asked=keywords_asked+1 WHERE id=?", (words.get(i, ""), int(i)))
+        con.commit()
+        done += len(words)
     return done
 
 
@@ -356,7 +479,7 @@ def build_previews(con) -> None:
 def export_phone_index(con) -> bool:
     docs = []
     for r in con.execute(
-        "SELECT id, sha, path, ext, size, source, original_name, title, category, summary, added, text, named"
+        "SELECT id, sha, path, ext, size, source, original_name, title, category, doctype, summary, added, text, named, keywords"
         " FROM docs ORDER BY added DESC"
     ).fetchall():
         prev = preview_file(r["sha"], r["ext"])
@@ -364,15 +487,17 @@ def export_phone_index(con) -> bool:
             "id": r["id"],
             "path": r["path"],
             "title": r["title"],
-            "category": r["category"],
+            "category": r["category"] or "Other",
+            "type": r["doctype"],
             "summary": r["summary"],
+            "keywords": r["keywords"],
             "source": r["source"],
             "original": r["original_name"],
             "added": int(r["added"] * 1000),
             "size": r["size"],
             "ext": r["ext"].lstrip("."),
             "preview": f".previews/{prev.name}" if prev else None,
-            "claude": bool(r["named"] and r["summary"]),
+            "claude": bool(r["named"] and r["summary"] and r["path"].startswith(config.SORTED.name + "/")),
             "text": (r["text"] or "")[: config.PHONE_TEXT_CHARS],
         })
     # Every WhatsApp/Downloads file already handled (also skipped duplicates), as "name|size",
@@ -383,7 +508,8 @@ def export_phone_index(con) -> bool:
         path, _, size = path.rpartition("|")
         if path and size.isdigit():
             known.add(f"{Path(path).name.lower()}|{size}")
-    payload = json.dumps({"version": 1, "known": sorted(known), "docs": docs}, ensure_ascii=False, separators=(",", ":"))
+    # Byte-for-byte copies of a listed file: the phone leaves them out, so nothing shows twice.
+    payload = json.dumps({"version": 1, "known": sorted(known), "copies": sorted(_copies), "docs": docs}, ensure_ascii=False, separators=(",", ":"))
     if config.PHONE_INDEX.exists() and config.PHONE_INDEX.read_text(encoding="utf-8") == payload:
         return False
     tmp = config.DATA / "phone-index.tmp"
@@ -411,6 +537,10 @@ def run_once(blocking: bool = True) -> dict | None:
                 export_phone_index(con)
             stats["library_changes"] = scan_library(con)
             stats["named"] += name_pending(con)
+            stats["named"] += sort_in_place(con)
+            if stats["named"]:
+                export_phone_index(con)
+            stats["keywords"] = write_keywords(con)
             build_previews(con)
             stats["phone_index_updated"] = export_phone_index(con)
             stats["total_docs"] = con.execute("SELECT COUNT(*) FROM docs").fetchone()[0]
@@ -421,11 +551,13 @@ def run_once(blocking: bool = True) -> dict | None:
 
 
 def watch() -> None:
+    import pymupdf  # noqa: F401  a broken install must stop here, not name files without reading them
+
     log.info("CollegeVault watching %s, %s -> %s", config.INBOX, config.DOWNLOADS, config.LIBRARY)
     while True:
         try:
             stats = run_once()
-            if stats and (stats["new"] or stats["library_changes"] or stats["named"] or stats["requests"]):
+            if stats and (stats["new"] or stats["library_changes"] or stats["named"] or stats["requests"] or stats["keywords"]):
                 log.info("Pass: %s", stats)
         except Exception:  # noqa: BLE001
             log.exception("Organizer pass failed")
