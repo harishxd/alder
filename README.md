@@ -4,6 +4,19 @@ An Android app that finds, reads and searches all your documents: PDF, Word, Exc
 
 **Install:** download `Alder.apk` from the [Releases](../../releases) page and open it on your phone (Android 11 or newer). For older 32-bit phones use `Alder-old-32bit-phones.apk`.
 
+## What it does
+
+- **Folders by subject** (Mathematics, Chemistry, EC, AI, C Programming...), then Timetables, Courses & Certificates, Exams & Results and so on. Question banks sit with their subject.
+- **Search inside every file.** Claude also reads each file and writes hidden search keywords, so "module 5 question bank" finds the right one even if the file never says it. They only show under ⋮ → Details.
+- **Reader:** find in the document, select and copy text, highlights in four colours, bookmarks, page overview, night and warm pages, a scroll bar, printing, and it remembers your page.
+- **Files:** rename, move, select many, favorites, a 30-day bin, and Clean up, which finds copies with the same text.
+- **Scan** paper to PDF. **Read aloud** if the phone has a voice app switched on.
+- **9 themes**, each light and dark, and two home styles.
+
+Limits: it does not edit, fill in or sign PDFs. Highlights are kept in the app, not written into the file. Find and text selection need Android 15 or newer.
+
+## What is in here
+
 - `android/`: the app (Kotlin, Jetpack Compose)
 - `laptop/`: the laptop program that reads, names and sorts files (Python)
 - `engine/`: script that unpacks the LibreOffice engine used to show Office files
@@ -27,7 +40,7 @@ WhatsApp (auto-download Documents)          ~/Downloads (browser downloads)
                                       ▼
                     laptop service "college-vault" (copies, never deletes originals)
                     • text extraction + OCR for scanned PDFs
-                    • Claude Code (headless, Pro plan) picks name + folder
+                    • Claude Code (headless, Pro plan) picks name + folder + search keywords
                     • ~/Harish/College stuff/Sorted/<Folder>/<date> <Title>.pdf
                     • search index for Claude Desktop + .vault-index.json for the phone
                                       │
@@ -55,8 +68,8 @@ WhatsApp (auto-download Documents)          ~/Downloads (browser downloads)
 
 - Service: `systemctl --user status college-vault` (starts at login, runs every 20 s).
 - Log: `~/Harish/.vault-data/vault.log`
-- Manual pass: `~/Harish/new-app-dec/laptop/.venv/bin/vault run`
-- Search from the terminal: `~/Harish/new-app-dec/laptop/.venv/bin/vault search fee last date`
+- Manual pass: `"$HOME/Harish/alder file reader/laptop/.venv/bin/vault" run`
+- Search from the terminal: `"$HOME/Harish/alder file reader/laptop/.venv/bin/vault" search fee last date`
 - Claude Desktop connector **college-docs** is in `~/.config/Claude/claude_desktop_config.json`
   (backup: `claude_desktop_config.json.bak-before-college-docs`). Restart Claude Desktop once to load it.
 - In each of your 2 Claude Projects, add this to the project instructions:

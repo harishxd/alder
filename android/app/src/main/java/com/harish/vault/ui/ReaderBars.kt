@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.harish.vault.GOOGLE
 import com.harish.vault.PageColor
 import com.harish.vault.ReadAloud
 import com.harish.vault.Reading
@@ -111,6 +112,27 @@ fun BoxScope.ReaderBar(reader: Reader, voice: ReadAloud, bottom: Dp) {
         }
     }
     voice.problem?.let { Toast(it) { voice.problem = null } }
+    if (voice.noVoice) {
+        val off = voice.voiceOn() == false
+        AlertDialog(
+            onDismissRequest = { voice.noVoice = false }, title = { Text("A voice is needed") },
+            text = {
+                Text(
+                    if (off) "Google's voice app, “Speech Recognition & Synthesis”, is switched off on this phone. Tap Open, then Enable, and come back."
+                    else "Install Google's free voice app, “Speech Recognition & Synthesis”, to have documents read to you.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    voice.noVoice = false
+                    val i = if (off) Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$GOOGLE"))
+                    else Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$GOOGLE"))
+                    runCatching { ctx.startActivity(i) }
+                }) { Text(if (off) "Open" else "Get it") }
+            },
+            dismissButton = { TextButton(onClick = { voice.noVoice = false }) { Text("Not now") } },
+        )
+    }
     if (reader.asksPage) PageDialog(reader, pdf.pageCount)
 }
 
@@ -243,8 +265,8 @@ fun FindBar(reader: Reader) {
             else -> "None"
         }
         Text(status, style = MaterialTheme.typography.labelLarge, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 6.dp))
-        IconButton(onClick = { keyboard?.hide(); reader.step(-1) }, enabled = reader.found.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowUp, "Previous") }
-        IconButton(onClick = { keyboard?.hide(); reader.step(1) }, enabled = reader.found.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowDown, "Next") }
+        IconButton(onClick = { keyboard?.hide(); reader.step(-1) }, enabled = reader.found.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowUp, "Previous", tint = c.onBackground) }
+        IconButton(onClick = { keyboard?.hide(); reader.step(1) }, enabled = reader.found.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowDown, "Next", tint = c.onBackground) }
     }
 }
 

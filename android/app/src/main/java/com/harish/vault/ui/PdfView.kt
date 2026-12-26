@@ -308,7 +308,7 @@ private fun Handle(at: () -> Offset?, left: Boolean, onDrag: (Offset) -> Unit) {
     val color = MaterialTheme.colorScheme.primary
     val spot by rememberUpdatedState(at)
     val moved by rememberUpdatedState(onDrag)
-    val lift = with(LocalDensity.current) { 14.dp.toPx() }
+    val lift = with(LocalDensity.current) { 5.dp.toPx() }
     Box(
         Modifier
             .offset {

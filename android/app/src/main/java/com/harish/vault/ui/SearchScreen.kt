@@ -73,6 +73,7 @@ fun SearchScreen(vm: VaultViewModel, onOpen: (Doc) -> Unit, onBack: () -> Unit) 
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val list = rememberLazyListState()
+    val port = rememberScrollPort(list)
     val accent = MaterialTheme.colorScheme.primary
 
     LaunchedEffect(Unit) { delay(480); focus.requestFocus() } // after the slide-in, so the keyboard never fights the animation
@@ -198,10 +199,10 @@ fun SearchScreen(vm: VaultViewModel, onOpen: (Doc) -> Unit, onBack: () -> Unit) 
                             if (h.snippet.isBlank()) null else AnnotatedOrPlain(highlight(h.snippet, words, accent))
                         }
                         DocRow(h.doc, { keyboard?.hide(); keep(query); onOpen(it) },
-                            Modifier.padding(horizontal = 16.dp, vertical = 5.dp).animateItem(), snippet = snip)
+                            Modifier.padding(horizontal = 16.dp, vertical = 5.dp).then(if (port.held) Modifier else Modifier.animateItem()), snippet = snip)
                     }
                 }
-                FastScrollbar(rememberScrollPort(list), bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 8.dp) }
+                FastScrollbar(port, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 8.dp) }
             }
         }
     }

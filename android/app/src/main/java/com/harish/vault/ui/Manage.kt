@@ -21,6 +21,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,16 +44,16 @@ private fun files(n: Int) = if (n == 1) "1 file" else "$n files"
 fun RenameDialog(doc: Doc, done: () -> Unit) {
     val vm = LocalVault.current ?: return
     val ctx = LocalContext.current
-    var text by remember { mutableStateOf(doc.title) }
+    var text by remember { mutableStateOf(TextFieldValue(doc.title, TextRange(doc.title.length))) }
     val go = {
-        val t = text.trim()
+        val t = text.text.trim()
         done()
         if (t.isNotEmpty() && t != doc.title) vm.rename(doc, t) { toast(ctx, if (it == 1) "Renamed" else "Couldn't rename this file") }
     }
     AlertDialog(
         onDismissRequest = done, title = { Text("Rename") },
         text = { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), maxLines = 4) },
-        confirmButton = { TextButton(onClick = go, enabled = text.isNotBlank()) { Text("Rename") } },
+        confirmButton = { TextButton(onClick = go, enabled = text.text.isNotBlank()) { Text("Rename") } },
         dismissButton = { TextButton(onClick = done) { Text("Cancel") } },
     )
 }

@@ -15,6 +15,8 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /** Reads a document out with the phone's own voice, page after page. */
+const val GOOGLE = "com.google.android.tts"
+
 @Stable
 class ReadAloud(context: Context, private val scope: CoroutineScope) {
     private val ctx = context.applicationContext
@@ -33,6 +35,11 @@ class ReadAloud(context: Context, private val scope: CoroutineScope) {
     var page by mutableIntStateOf(0); private set
     var speed by mutableFloatStateOf(1f); private set
     var problem by mutableStateOf<String?>(null)
+    /** This phone has no voice that Alder may use. */
+    var noVoice by mutableStateOf(false)
+
+    /** Google's voice app: true when ready, false when switched off, null when not installed. */
+    fun voiceOn(): Boolean? = runCatching { ctx.packageManager.getApplicationInfo(GOOGLE, 0).enabled }.getOrNull()
 
     /** [turned] is called when it goes on to another page. */
     fun start(from: Int, count: Int, pageText: suspend (Int) -> String, turned: (Int) -> Unit) {
@@ -62,9 +69,16 @@ class ReadAloud(context: Context, private val scope: CoroutineScope) {
     private fun engine(then: () -> Unit) {
         if (ready) { round++; tts?.stop(); then(); return }
         tts?.shutdown()
-        tts = TextToSpeech(ctx) { status ->
+        // Samsung's own voice only works for Samsung's apps, so Google's comes first and the phone's default second.
+        val google = GOOGLE.takeIf { voiceOn() == true }
+        speaker(google, then)
+    }
+
+    private fun speaker(engine: String?, then: () -> Unit) {
+        tts = TextToSpeech(ctx, { status ->
             scope.launch {
-                if (status != TextToSpeech.SUCCESS) { on = false; problem = "No voice is installed on this phone."; return@launch }
+                if (status != TextToSpeech.SUCCESS && engine != null) { speaker(null, then); return@launch }
+                if (status != TextToSpeech.SUCCESS) { on = false; noVoice = true; return@launch }
                 ready = true
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String?) {}
@@ -74,7 +88,7 @@ class ReadAloud(context: Context, private val scope: CoroutineScope) {
                 })
                 if (on) then()
             }
-        }
+        }, engine)
     }
 
     /** Opens a page, going on over pages without any text. */

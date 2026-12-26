@@ -64,6 +64,7 @@ fun HomeScreen(
     onScan: () -> Unit,
 ) {
     val list = rememberLazyListState()
+    val port = rememberScrollPort(list)
     val collapsed by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 120 } }
     var opened by rememberSaveable { mutableStateOf(false) }
     // Newest first, or what was opened last; the order holds still while the row is on screen.
@@ -142,7 +143,7 @@ fun HomeScreen(
                         }
                     } else items(vm.categories.chunked(2), key = { r -> r.joinToString { it.name } }) { row ->
                         Row(
-                            Modifier.padding(horizontal = 16.dp, vertical = 6.dp).animateItem(),
+                            Modifier.padding(horizontal = 16.dp, vertical = 6.dp).then(if (port.held) Modifier else Modifier.animateItem()),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             row.forEach { c -> CategoryTile(c, Modifier.weight(1f)) { onCategory(c.name) } }
@@ -160,7 +161,7 @@ fun HomeScreen(
         }
         CompactBar("Alder", collapsed)
         val insets = WindowInsets.systemBars.asPaddingValues()
-        FastScrollbar(rememberScrollPort(list), top = insets.calculateTopPadding() + 56.dp, bottom = insets.calculateBottomPadding() + 12.dp)
+        FastScrollbar(port, top = insets.calculateTopPadding() + 56.dp, bottom = insets.calculateBottomPadding() + 12.dp)
     }
 }
 

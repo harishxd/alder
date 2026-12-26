@@ -97,6 +97,7 @@ private fun DocsScreen(
         }
     }
     val list = rememberLazyGridState()
+    val port = rememberScrollPort(list, if (Look.rows) 1 else 2)
     val collapsed by remember { derivedStateOf { list.firstVisibleItemIndex > 0 } }
     val insets = WindowInsets.systemBars.asPaddingValues()
     val rows = Look.rows
@@ -164,11 +165,11 @@ private fun DocsScreen(
                 }
             }
             if (rows) items(docs, key = { "r" + it.id }, span = { GridItemSpan(maxLineSpan) }) { d ->
-                DocRow(d, onOpen, Modifier.padding(horizontal = 16.dp).animateItem(), ticked = if (selecting) d.id in ticked else null, onSelect = { tick(d) })
+                DocRow(d, onOpen, Modifier.padding(horizontal = 16.dp).then(if (port.held) Modifier else Modifier.animateItem()), ticked = if (selecting) d.id in ticked else null, onSelect = { tick(d) })
             } else itemsIndexed(docs, key = { _, d -> d.id }) { i, d ->
                 // Outer gutters only; the gap between the two columns comes from horizontalArrangement.
                 val pad = if (i % 2 == 0) Modifier.padding(start = 16.dp) else Modifier.padding(end = 16.dp)
-                DocGridCard(d, onOpen, pad.animateItem(), ticked = if (selecting) d.id in ticked else null, onSelect = { tick(d) })
+                DocGridCard(d, onOpen, if (port.held) pad else pad.animateItem(), ticked = if (selecting) d.id in ticked else null, onSelect = { tick(d) })
             }
         }
         CompactBar(name, collapsed) {
@@ -180,7 +181,6 @@ private fun DocsScreen(
             }
         }
         // Says the date, letter or size where the thumb is.
-        val port = rememberScrollPort(list, if (rows) 1 else 2)
         val lead = 1 + (if (extra != null) 1 else 0) + (if (types.size > 1) 1 else 0) + 1
         FastScrollbar(port, top = insets.calculateTopPadding() + 56.dp, bottom = insets.calculateBottomPadding() + if (selecting) 140.dp else 12.dp) { i ->
             docs.getOrNull((i - lead).coerceAtLeast(0))?.let { d ->

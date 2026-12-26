@@ -37,6 +37,8 @@ class ScrollPort(
     val back: () -> Boolean, val ahead: () -> Boolean, val moving: () -> Boolean,
     val jump: suspend (Int, Int) -> Unit,
 ) {
+    /** The thumb is being dragged. Items must not animate then: jumping a list restarts their animations, which hides them. */
+    var held by mutableStateOf(false)
     val scrolls get() = back() || ahead()
     private fun span() = (total() - shown()).coerceAtLeast(0.01f)
 
@@ -104,8 +106,7 @@ private val THUMB = 60.dp
 @Composable
 fun BoxScope.FastScrollbar(port: ScrollPort, top: Dp = 0.dp, bottom: Dp = 0.dp, label: ((Int) -> String?)? = null) {
     val scrolls by remember(port) { derivedStateOf { port.scrolls } }
-    var held by remember { mutableStateOf(false) }
-    if (!scrolls && !held) return
+    if (!scrolls && !port.held) return
     val c = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var finger by remember { mutableFloatStateOf(0f) }
@@ -113,16 +114,16 @@ fun BoxScope.FastScrollbar(port: ScrollPort, top: Dp = 0.dp, bottom: Dp = 0.dp, 
     LaunchedEffect(jumps) { for (p in jumps) port.to(p) }
     var awake by remember { mutableStateOf(true) }
     LaunchedEffect(port) {
-        snapshotFlow { port.moving() || held }.collect { if (it) awake = true else { delay(900); awake = false } }
+        snapshotFlow { port.moving() || port.held }.collect { if (it) awake = true else { delay(900); awake = false } }
     }
-    val seen by animateFloatAsState(if (held) 1f else if (awake) 0.75f else 0.38f, label = "bar")
-    val wide by animateFloatAsState(if (held) 1f else 0f, label = "wide")
+    val seen by animateFloatAsState(if (port.held) 1f else if (awake) 0.75f else 0.38f, label = "bar")
+    val wide by animateFloatAsState(if (port.held) 1f else 0f, label = "wide")
     BoxWithConstraints(Modifier.align(Alignment.TopEnd).padding(top = top, bottom = bottom).fillMaxHeight()) {
         val room = with(LocalDensity.current) { (maxHeight - THUMB).toPx() }.coerceAtLeast(1f)
-        val text by remember(port, label) { derivedStateOf { if (held) label?.invoke(port.index(finger)) else null } }
+        val text by remember(port, label) { derivedStateOf { if (port.held) label?.invoke(port.index(finger)) else null } }
         LaunchedEffect(text) { if (text != null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
         Row(
-            Modifier.align(Alignment.TopEnd).offset { IntOffset(0, ((if (held) finger else port.part()) * room).roundToInt()) }.height(THUMB),
+            Modifier.align(Alignment.TopEnd).offset { IntOffset(0, ((if (port.held) finger else port.part()) * room).roundToInt()) }.height(THUMB),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             text?.let {
@@ -139,7 +140,7 @@ fun BoxScope.FastScrollbar(port: ScrollPort, top: Dp = 0.dp, bottom: Dp = 0.dp, 
                             val down = awaitFirstDown()
                             down.consume()
                             finger = port.part()
-                            held = true
+                            port.held = true
                             try {
                                 drag(down.id) { ch ->
                                     // The thumb moves with the finger, so what counts is the movement inside it.
@@ -147,14 +148,14 @@ fun BoxScope.FastScrollbar(port: ScrollPort, top: Dp = 0.dp, bottom: Dp = 0.dp, 
                                     ch.consume()
                                     jumps.trySend(finger)
                                 }
-                            } finally { held = false }
+                            } finally { port.held = false }
                         }
                     }
                     .graphicsLayer { alpha = seen }
                     .drawBehind {
                         val w = (5 + 4 * wide).dp.toPx()
                         drawRoundRect(
-                            if (held) c.primary else c.onSurfaceVariant,
+                            if (port.held) c.primary else c.onSurfaceVariant,
                             Offset(size.width - w - 3.dp.toPx(), 0f), Size(w, size.height), CornerRadius(w / 2),
                         )
                     },

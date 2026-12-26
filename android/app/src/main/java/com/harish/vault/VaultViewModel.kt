@@ -35,7 +35,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     /** Every document, whatever [show] says. */
     var allDocs by mutableStateOf<List<Doc>>(emptyList()); private set
     var show by mutableStateOf(
-        runCatching { Show.valueOf(Library.prefs(app).getString("show", Show.CLAUDE.name)!!) }.getOrDefault(Show.CLAUDE),
+        runCatching { Show.valueOf(Library.prefs(app).getString("show", Show.ALL.name)!!) }.getOrDefault(Show.ALL),
     ); private set
     var counts by mutableStateOf(mapOf<Show, Int>()); private set
     var hasPermission by mutableStateOf(Environment.isExternalStorageManager()); private set

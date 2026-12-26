@@ -88,7 +88,8 @@ class Reader(val doc: Doc, private val scope: CoroutineScope) {
     /** Index in the list of the page being read. */
     val at by derivedStateOf {
         val n = pdf?.parts?.size ?: 0
-        if (n > 0 && !list.canScrollForward && list.canScrollBackward) n - 1
+        if (!list.canScrollBackward) 0
+        else if (n > 0 && !list.canScrollForward) n - 1
         else {
             val info = list.layoutInfo
             // The page that covers the middle of the screen.
