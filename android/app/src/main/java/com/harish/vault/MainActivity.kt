@@ -1,5 +1,11 @@
 package com.harish.vault
 
+import android.widget.Toast
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalContext
+import com.harish.vault.ui.BinScreen
+import com.harish.vault.ui.CleanScreen
+import com.harish.vault.ui.LocalVault
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -53,6 +59,8 @@ sealed interface Screen {
     data object Favorites : Screen
     data object Themes : Screen
     data object Setup : Screen
+    data object Clean : Screen
+    data object Bin : Screen
 }
 
 @Immutable
@@ -64,10 +72,19 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        Look.init(this)
-        Favorites.init(this)
-        requestMaxRefreshRate()
-        setContent { VaultTheme { VaultApp(vm) } }
+        prepare()
+        if (savedInstanceState == null) take(intent)
+        setContent { VaultTheme { CompositionLocalProvider(LocalVault provides vm) { VaultApp(vm) } } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        take(intent)
+    }
+
+    /** Opened from a shortcut: a document on the home screen, or the app icon's own menu. */
+    private fun take(i: Intent) {
+        vm.wanted = i.getStringExtra("doc")?.let { "doc:$it" } ?: i.getStringExtra("go")
     }
 }
 
@@ -82,9 +99,7 @@ class OpenActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        Look.init(this)
-        Favorites.init(this)
-        requestMaxRefreshRate()
+        prepare()
         shown = intent
         setContent {
             VaultTheme {
@@ -101,6 +116,14 @@ class OpenActivity : ComponentActivity() {
         setIntent(intent)
         shown = intent
     }
+}
+
+private fun ComponentActivity.prepare() {
+    Look.init(this)
+    Reading.init(this)
+    Shelf.init(filesDir)
+    Favorites.init(this)
+    requestMaxRefreshRate()
 }
 
 /** Ask for the panel's highest refresh rate (120 Hz on Samsung) at the current resolution. */
@@ -134,6 +157,7 @@ private enum class Layer { TOP, BELOW, HIDDEN }
 fun VaultApp(vm: VaultViewModel) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
 
+    val ctx = LocalContext.current
     val stack = remember { mutableStateListOf(Entry(0, Screen.Home)) }
     var nextId by remember { mutableIntStateOf(1) }
     // How far the top screen has slid away: 0 = fully shown, 1 = gone to the right.
@@ -212,6 +236,23 @@ fun VaultApp(vm: VaultViewModel) {
         return
     }
 
+    val scan = rememberScanner { vm.refresh() }
+    // A shortcut: straight to its screen, on top of whatever is open.
+    val wanted = vm.wanted
+    LaunchedEffect(wanted, vm.loaded) {
+        if (wanted == null || !vm.loaded) return@LaunchedEffect
+        vm.wanted = null
+        LastTouch.x = -1f
+        while (busy) withFrameNanos { }
+        when {
+            wanted == "scan" -> scan()
+            wanted == "search" -> push(Screen.Search)
+            wanted == "favorites" -> push(Screen.Favorites)
+            wanted.startsWith("doc:") -> vm.allDocs.firstOrNull { it.favKey == wanted.drop(4) }?.let { push(Screen.Viewer(it)) }
+                ?: Toast.makeText(ctx, "This document is no longer here", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val bg = MaterialTheme.colorScheme.background
     val shadow = remember { Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.22f))) }
     Box(
@@ -271,9 +312,14 @@ fun VaultApp(vm: VaultViewModel) {
                             onFavorites = { LastTouch.x = -1f; push(Screen.Favorites) },
                             onThemes = { LastTouch.x = -1f; push(Screen.Themes) },
                             onSettings = { LastTouch.x = -1f; push(Screen.Setup) },
+                            onClean = { LastTouch.x = -1f; push(Screen.Clean) },
+                            onBin = { LastTouch.x = -1f; push(Screen.Bin) },
+                            onScan = scan,
                         )
                         is Screen.Category -> CategoryScreen(vm, s.name, onOpen = { push(Screen.Viewer(it)) }, onBack = pop)
                         Screen.Favorites -> FavoritesScreen(vm, onOpen = { push(Screen.Viewer(it)) }, onBack = pop)
+                        Screen.Clean -> CleanScreen(vm, onOpen = { push(Screen.Viewer(it)) }, onBack = pop)
+                        Screen.Bin -> BinScreen(vm, onBack = pop)
                         Screen.Themes -> ThemesScreen(onBack = pop)
                         Screen.Search -> SearchScreen(vm, onOpen = { push(Screen.Viewer(it)) }, onBack = pop)
                         is Screen.Viewer -> ViewerScreen(s.doc, onBack = pop)

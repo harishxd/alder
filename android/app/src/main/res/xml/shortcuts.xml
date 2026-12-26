@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="search" android:icon="@drawable/ic_sc_search" android:shortcutShortLabel="@string/sc_search">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.harish.vault" android:targetClass="com.harish.vault.MainActivity">
+            <extra android:name="go" android:value="search" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="scan" android:icon="@drawable/ic_sc_scan" android:shortcutShortLabel="@string/sc_scan">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.harish.vault" android:targetClass="com.harish.vault.MainActivity">
+            <extra android:name="go" android:value="scan" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="favorites" android:icon="@drawable/ic_sc_favorites" android:shortcutShortLabel="@string/sc_favorites">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.harish.vault" android:targetClass="com.harish.vault.MainActivity">
+            <extra android:name="go" android:value="favorites" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -1,5 +1,7 @@
 package com.harish.vault.ui
 
+import androidx.compose.runtime.remember
+import com.harish.vault.Palette
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -42,18 +44,53 @@ fun ThemesScreen(onBack: () -> Unit) {
         }
         Column(Modifier.padding(horizontal = 20.dp)) {
             Text("Themes", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(20.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Style.entries.forEach { s -> StyleCard(s, Look.style == s, Modifier.weight(1f)) { Look.choose(ctx, s) } }
-            }
-            Spacer(Modifier.height(30.dp))
-            Text("Light or dark", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Mode.entries.forEach { m -> SoftChip(m.label, Look.mode == m, { Look.choose(ctx, m) }) }
             }
+            Spacer(Modifier.height(16.dp))
+            Palette.entries.chunked(3).forEach { row ->
+                Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.forEach { p -> PaletteCard(p, Look.palette == p, Modifier.weight(1f)) { Look.choose(ctx, p) } }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Text("Folders", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Style.entries.forEach { s -> StyleCard(s, Look.style == s, Modifier.weight(1f)) { Look.choose(ctx, s) } }
+            }
         }
         BuiltBy(Modifier.align(Alignment.CenterHorizontally).padding(top = 36.dp, bottom = 16.dp))
+    }
+}
+
+/** A small picture of the app in that theme's own colours. */
+@Composable
+private fun PaletteCard(p: Palette, chosen: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val dark = LocalDark.current
+    val k = remember(p, dark) { skinOf(p, dark) }
+    val c = k.scheme
+    val ring by animateFloatAsState(if (chosen) 1f else 0f, label = "ring")
+    Column(
+        modifier.pressable(onClick = onClick).semantics(mergeDescendants = true) { role = Role.RadioButton; selected = chosen }
+            .clip(RoundedCornerShape(18.dp)).background(c.background)
+            .border((1 + 2 * ring).dp, androidx.compose.ui.graphics.lerp(c.outlineVariant, MaterialTheme.colorScheme.primary, ring), RoundedCornerShape(18.dp))
+            .padding(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(30.dp, 9.dp).background(c.primary, CircleShape))
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.size(18.dp).graphicsLayer { alpha = ring }.background(c.primary, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Check, null, Modifier.size(13.dp), tint = c.onPrimary) }
+        }
+        Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(12.dp).background(c.surfaceContainer, RoundedCornerShape(5.dp)))
+        listOf(k.blue to k.aqua, k.orange to k.purple).forEach { (a, b) ->
+            Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.weight(1f).height(26.dp).background(a.bg, RoundedCornerShape(7.dp)).padding(5.dp)) { Box(Modifier.size(9.dp).background(a.fg, CircleShape)) }
+                Box(Modifier.weight(1f).height(26.dp).background(b.bg, RoundedCornerShape(7.dp)).padding(5.dp)) { Box(Modifier.size(9.dp).background(b.fg, CircleShape)) }
+            }
+        }
+        Text(p.label, style = MaterialTheme.typography.labelLarge, color = c.onBackground, maxLines = 1, modifier = Modifier.padding(top = 8.dp))
     }
 }
 
@@ -84,7 +121,7 @@ private fun StyleCard(s: Style, chosen: Boolean, modifier: Modifier, onClick: ()
     }
 }
 
-private val SAMPLE = listOf("New", "Exams & Results", "Timetables", "Circulars & Notices", "Question Papers", "Notes & Study Material")
+private val SAMPLE = listOf("Mathematics", "Chemistry", "EC", "AI", "C Programming", "Timetables")
 
 @Composable
 private fun TilesSketch() = Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {

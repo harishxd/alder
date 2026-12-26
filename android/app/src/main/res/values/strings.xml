@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sc_search">Search</string>
+    <string name="sc_scan">Scan a document</string>
+    <string name="sc_favorites">Favorites</string>
+</resources>

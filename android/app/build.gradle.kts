@@ -20,8 +20,8 @@ android {
         applicationId = "com.harish.vault"
         minSdk = 30
         targetSdk = 35
-        versionCode = 8
-        versionName = "3.1"
+        versionCode = 9
+        versionName = "4.0"
     }
 
     // One APK per processor type, each with its own LibreOffice engine (files come from ../engine/prepare.sh).
@@ -75,5 +75,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    // Google's document scanner; the camera part itself lives in Play services.
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 }

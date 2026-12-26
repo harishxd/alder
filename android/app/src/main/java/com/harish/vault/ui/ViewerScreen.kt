@@ -28,6 +28,18 @@ import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import android.webkit.WebView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
+import com.harish.vault.ReadAloud
+import com.harish.vault.Reading
+import androidx.compose.material.icons.rounded.AddToHomeScreen
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -119,14 +131,20 @@ fun ViewerScreen(doc: Doc, onBack: () -> Unit) {
     // Office files without a laptop copy yet (e.g. arrived at college) are rebuilt on the phone right away.
     var onPhone by remember(doc.id) { mutableStateOf(canRebuild && doc.kind != Kind.PDF && !hasLaptopCopy) }
     var rebuildKey by remember(doc.id) { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val reader = remember(doc.id) { Reader(doc, scope) }
+    val voice = remember(doc.id) { ReadAloud(ctx, scope) }
+    DisposableEffect(voice) { onDispose { voice.close() } }
+    val view = LocalView.current
+    DisposableEffect(Reading.keepOn) { view.keepScreenOn = Reading.keepOn; onDispose { view.keepScreenOn = false } }
     val insets = WindowInsets.systemBars.asPaddingValues()
     val top = insets.calculateTopPadding() + 60.dp
     val bottom = insets.calculateBottomPadding() + 16.dp
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f))) {
         when {
-            onPhone -> key(rebuildKey) { PhoneCopyView(doc, top, bottom) }
-            doc.exactPdf?.isFile == true -> PdfView(doc, doc.exactPdf, top, bottom)
+            onPhone -> key(rebuildKey) { PhoneCopyView(doc, reader, top, bottom + 70.dp) }
+            doc.exactPdf?.isFile == true -> PdfView(doc, doc.exactPdf, reader, top, bottom + 70.dp)
             doc.kind == Kind.IMAGE -> ImageView(doc, top)
             doc.preview?.isFile == true && doc.preview.name.endsWith(".html") -> HtmlView(doc.preview, top, bottom)
             doc.kind == Kind.TEXT -> PlainTextView(doc, top, bottom)
@@ -134,18 +152,13 @@ fun ViewerScreen(doc: Doc, onBack: () -> Unit) {
             else -> NoPreview(doc, top)
         }
 
-        if (onPhone && hasLaptopCopy) {
-            AssistChip(
-                onClick = { onPhone = false },
-                label = { Text("Rebuilt on phone · show laptop copy") },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottom + 8.dp),
-                colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
-            )
-        }
+        ReaderBar(reader, voice, bottom)
 
         // Top bar
-        Row(
+        val hide by animateFloatAsState(if (reader.bars || reader.pdf == null) 0f else 1f, tween(220), label = "bars")
+        if (reader.finding) FindBar(reader) else Row(
             Modifier
+                .graphicsLayer { translationY = -size.height * hide }
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.background.copy(alpha = 0.92f))
                 .windowInsetsPadding(WindowInsets.statusBars)
@@ -173,7 +186,7 @@ fun ViewerScreen(doc: Doc, onBack: () -> Unit) {
                     tint = if (fav) StarColor else MaterialTheme.colorScheme.onBackground,
                 )
             }
-            IconButton(onClick = { share(ctx, doc) }) { Icon(Icons.Rounded.Share, "Share", tint = MaterialTheme.colorScheme.onBackground) }
+            IconButton(onClick = { share(ctx, listOf(doc)) }) { Icon(Icons.Rounded.Share, "Share", tint = MaterialTheme.colorScheme.onBackground) }
             Box {
                 var more by remember { mutableStateOf(false) }
                 IconButton(onClick = { more = true }) { Icon(Icons.Rounded.MoreVert, "More", tint = MaterialTheme.colorScheme.onBackground) }
@@ -181,6 +194,30 @@ fun ViewerScreen(doc: Doc, onBack: () -> Unit) {
                     if (canRebuild) DropdownMenuItem(
                         text = { Text("Rebuild on phone") }, leadingIcon = { Icon(Icons.Rounded.AutoFixHigh, null) },
                         onClick = { more = false; onPhone = true; rebuildKey++ },
+                    )
+                    if (onPhone && hasLaptopCopy) DropdownMenuItem(
+                        text = { Text("Show laptop copy") }, leadingIcon = { Icon(Icons.Rounded.Computer, null) },
+                        onClick = { more = false; onPhone = false },
+                    )
+                    reader.pdf?.let { pdf ->
+                        DropdownMenuItem(
+                            text = { Text("Share page as picture") }, leadingIcon = { Icon(Icons.Rounded.Image, null) },
+                            onClick = { more = false; scope.launch { sharePage(ctx, doc, pdf, reader.at) } },
+                        )
+                        val file = if (doc.exactPdf?.isFile == true && !onPhone) doc.exactPdf else null
+                        if (file != null && !pdf.locked) DropdownMenuItem(
+                            text = { Text("Print") }, leadingIcon = { Icon(Icons.Rounded.Print, null) },
+                            onClick = { more = false; printPdf(ctx, doc.title, file) },
+                        )
+                    }
+                    if (doc.file.path.startsWith("/storage")) DropdownMenuItem(
+                        text = { Text("Add to home screen") }, leadingIcon = { Icon(Icons.Rounded.AddToHomeScreen, null) },
+                        onClick = { more = false; pinToHome(ctx, doc) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Keep screen on") }, leadingIcon = { Icon(Icons.Rounded.LightMode, null) },
+                        trailingIcon = { if (Reading.keepOn) Icon(Icons.Rounded.Check, "On") },
+                        onClick = { more = false; Reading.keepOn(ctx, !Reading.keepOn) },
                     )
                     DropdownMenuItem(
                         text = { Text("Open with…") }, leadingIcon = { Icon(Icons.Rounded.OpenInNew, null) },
@@ -195,22 +232,35 @@ fun ViewerScreen(doc: Doc, onBack: () -> Unit) {
         }
     }
 
-    if (info) {
-        ModalBottomSheet(onDismissRequest = { info = false }) {
-            Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
-                Text(doc.title, style = MaterialTheme.typography.titleLarge)
-                if (doc.summary.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(doc.summary, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.height(18.dp))
-                InfoLine("Renamed", if (doc.claude) "Yes, by Claude" else "Not yet")
-                if (doc.original.isNotBlank() && doc.original != doc.file.name) InfoLine("Original name", doc.original)
-                InfoLine("Folder", doc.category)
-                InfoLine("Came from", doc.source)
-                InfoLine("Received", friendlyDate(doc.added))
-                InfoLine("Type", "${doc.kind.label} · ${humanSize(doc.size)}")
-                InfoLine("File", doc.relPath)
+    AnimatedVisibility(reader.pages, enter = fadeIn(tween(160)), exit = fadeOut(tween(140))) { PagesOverview(reader) }
+
+    if (info) InfoSheet(doc) { info = false }
+}
+
+/** Everything known about a document, and the only place that shows Claude's search keywords. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InfoSheet(doc: Doc, onClose: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onClose) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
+            Text(doc.title, style = MaterialTheme.typography.titleLarge)
+            if (doc.summary.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(doc.summary, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(18.dp))
+            InfoLine("Renamed", if (doc.claude) "Yes, by Claude" else "Not yet")
+            if (doc.original.isNotBlank() && doc.original != doc.file.name) InfoLine("Original name", doc.original)
+            InfoLine("Folder", doc.category)
+            if (doc.type.isNotBlank()) InfoLine("Kind", doc.type)
+            Reading.place(doc)?.let { InfoLine("Read", "Page ${it.page + 1} of ${it.total}") }
+            InfoLine("Came from", doc.source)
+            InfoLine("Received", friendlyDate(doc.added))
+            InfoLine("Type", "${doc.kind.label} · ${humanSize(doc.size)}")
+            InfoLine("File", doc.relPath)
+            if (doc.keywords.isNotBlank()) {
+                Text("Search keywords by Claude", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                Text(doc.keywords, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -221,363 +271,6 @@ private fun InfoLine(k: String, v: String) {
     Row(Modifier.padding(vertical = 6.dp)) {
         Text(k, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(96.dp))
         Text(v, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-// ================================================================== PDF
-
-/** The PDF engine: Android's normal one, or its back-ported twin that knows passwords on Android 12-14. */
-private interface Engine {
-    val pages: Int
-    fun size(i: Int): Pair<Int, Int>
-    fun draw(i: Int, b: Bitmap, m: Matrix?)
-    fun close()
-}
-
-private class NormalEngine(private val r: PdfRenderer) : Engine {
-    override val pages get() = r.pageCount
-    override fun size(i: Int) = r.openPage(i).use { it.width to it.height }
-    override fun draw(i: Int, b: Bitmap, m: Matrix?) = r.openPage(i).use { it.render(b, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
-    override fun close() = r.close()
-}
-
-@RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)
-private class PreVEngine(private val r: PdfRendererPreV) : Engine {
-    private val params = RenderParams.Builder(RenderParams.RENDER_MODE_FOR_DISPLAY).build()
-    override val pages get() = r.pageCount
-    override fun size(i: Int) = r.openPage(i).use { it.width to it.height }
-    override fun draw(i: Int, b: Bitmap, m: Matrix?) = r.openPage(i).use { it.render(b, null, m, params) }
-    override fun close() = r.close()
-}
-
-/** Passwords that worked, kept only in memory until the app closes (never written to storage). */
-private object PdfPasswords {
-    private val worked = LinkedHashSet<String>()
-    @Synchronized fun all(): List<String> = worked.toList().asReversed()
-    @Synchronized fun add(p: String) { worked.remove(p); worked.add(p) }
-}
-
-private class UnlockUnsupported : Exception()
-
-private class PdfDoc private constructor(private val pfd: ParcelFileDescriptor, private val r: Engine) {
-    /** What the list shows: a page, or a strip of a very tall one (a long Excel sheet is a single page). */
-    private class Part(val page: Int, val top: Int, val w: Int, val h: Int, val pageH: Int)
-
-    private val parts: List<Part> = (0 until r.pages).flatMap { i ->
-        val (w, h) = r.size(i)
-        val strip = (w * 1.4f).toInt().coerceAtLeast(1)
-        if (h <= w * 2.2f) listOf(Part(i, 0, w, h, h))
-        else (0 until h step strip).map { Part(i, it, w, minOf(strip, h - it), h) }
-    }
-    val sizes: List<Pair<Int, Int>> = parts.map { it.w to it.h }
-
-    /** Strips of one page join up without a gap. */
-    fun first(i: Int) = parts[i].top == 0
-    fun last(i: Int) = parts[i].let { it.top + it.h >= it.pageH }
-    private val mutex = Mutex()
-    private var closed = false
-    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 5).toInt()) {
-        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
-    }
-
-    fun cached(i: Int, w: Int): Bitmap? = cache.get("${i}_$w")
-
-    suspend fun render(i: Int, w: Int): Bitmap? = cache.get("${i}_$w") ?: withContext(Dispatchers.IO) {
-        mutex.withLock {
-            if (closed) return@withLock null
-            cache.get("${i}_$w") ?: run {
-                val (pw, ph) = sizes[i]
-                val h = (w.toLong() * ph / pw).toInt().coerceAtLeast(1)
-                val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                b.eraseColor(AColor.WHITE)
-                val part = parts[i]
-                r.draw(part.page, b, if (part.h == part.pageH) null else Matrix().apply {
-                    val s = w.toFloat() / part.w
-                    setScale(s, s); postTranslate(0f, -part.top * s)
-                })
-                // Straight into graphics memory from this background thread: no upload hitch while scrolling.
-                val hw = b.copy(Bitmap.Config.HARDWARE, false)?.also { b.recycle() } ?: b
-                cache.put("${i}_$w", hw)
-                hw
-            }
-        }
-    }
-
-    suspend fun close() = mutex.withLock {
-        if (!closed) { closed = true; r.close(); pfd.close(); cache.evictAll() }
-    }
-
-    companion object {
-        /** Throws SecurityException when the PDF is locked and [password] is missing or wrong. */
-        fun open(f: File, password: String?): PdfDoc {
-            if (password != null) return openWith(f, password).also { PdfPasswords.add(password) }
-            try {
-                return openWith(f, null)
-            } catch (e: SecurityException) {
-                // Colleges often reuse one password: try the ones that already worked.
-                for (p in PdfPasswords.all()) {
-                    try { return openWith(f, p) } catch (_: SecurityException) { }
-                }
-                throw e
-            }
-        }
-
-        private fun openWith(f: File, password: String?): PdfDoc {
-            val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
-            var engine: Engine? = null
-            try {
-                engine = engine(pfd, password)
-                return PdfDoc(pfd, engine)
-            } catch (e: Throwable) {
-                runCatching { engine?.close() }
-                runCatching { pfd.close() }
-                throw e
-            }
-        }
-
-        private fun engine(pfd: ParcelFileDescriptor, password: String?): Engine {
-            if (password == null) return NormalEngine(PdfRenderer(pfd))
-            if (Build.VERSION.SDK_INT >= 35) {
-                return NormalEngine(PdfRenderer(pfd, LoadParams.Builder().setPassword(password).build()))
-            }
-            if (Build.VERSION.SDK_INT >= 31 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13) {
-                return PreVEngine(PdfRendererPreV(pfd, LoadParams.Builder().setPassword(password).build()))
-            }
-            throw UnlockUnsupported()
-        }
-    }
-}
-
-@Composable
-private fun PdfView(doc: Doc, file: File, top: Dp, bottom: Dp) {
-    var failed by remember { mutableStateOf(false) }
-    var password by remember(file) { mutableStateOf<String?>(null) }
-    var attempt by remember(file) { mutableIntStateOf(0) }
-    var locked by remember(file) { mutableStateOf(false) }
-    var checking by remember(file) { mutableStateOf(false) }
-    var problem by remember(file) { mutableStateOf<String?>(null) }
-    val pdf by produceState<PdfDoc?>(null, file, attempt) {
-        val result = withContext(Dispatchers.IO) { runCatching { PdfDoc.open(file, password) } }
-        val p = result.getOrNull()
-        checking = false
-        when (result.exceptionOrNull()) {
-            null -> { locked = false; problem = null }
-            is SecurityException -> { locked = true; problem = if (password != null) "Wrong password. Try again." else null }
-            is UnlockUnsupported -> { locked = true; problem = "This phone's Android version can't unlock PDFs. Use “Open with” instead." }
-            else -> failed = true
-        }
-        password = null
-        value = p
-        awaitDispose { CoroutineScope(Dispatchers.IO).launch { p?.close() } }
-    }
-    if (failed) { NoPreview(doc, top); return }
-    if (locked) {
-        PasswordPrompt(doc, top, problem, checking) { password = it; checking = true; attempt++ }
-        return
-    }
-
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val density = LocalDensity.current
-        val sidePad = 10.dp
-        val pageWidthPx = with(density) { (maxWidth - sidePad * 2).roundToPx() }
-        val viewW = constraints.maxWidth.toFloat()
-        val viewH = constraints.maxHeight.toFloat()
-
-        var scale by remember { mutableFloatStateOf(1f) }
-        var offX by remember { mutableFloatStateOf(0f) }
-        var offY by remember { mutableFloatStateOf(0f) }
-        val list = rememberLazyListState()
-        val scope = rememberCoroutineScope()
-
-        fun clampOffsets() {
-            val mx = (scale - 1f) * viewW / 2f
-            val my = (scale - 1f) * viewH / 2f
-            offX = offX.coerceIn(-mx, mx)
-            offY = offY.coerceIn(-my, my)
-        }
-
-        // Re-render sharper when zoomed in (in steps, so pinching stays smooth).
-        val bucket by remember { derivedStateOf { if (scale > 2.2f) 3f else if (scale > 1.25f) 2f else 1f } }
-        val renderW = (pageWidthPx * bucket).toInt().coerceAtMost(4096)
-
-        val p = pdf
-        // Videos and GIFs of a PowerPoint, played on top of its still PDF copy.
-        val clips by produceState(emptyMap<Int, List<SlideClip>>(), p) {
-            value = if (p == null || doc.ext != "pptx") emptyMap() else withContext(Dispatchers.IO) {
-                runCatching { SlideMedia.find(doc.file, p.sizes.size) }.getOrDefault(emptyMap())
-            }
-        }
-        val focus = remember { SlideFocus() }
-        var fingers2 by remember { mutableStateOf(false) }
-        if (clips.isNotEmpty()) LaunchedEffect(list) {
-            snapshotFlow {
-                if (list.isScrollInProgress || fingers2) return@snapshotFlow -1
-                // The slide being looked at: first one at the top of the document, last one at the end,
-                // and in between the line moves down the screen with the scroll position.
-                val info = list.layoutInfo
-                val shown = info.visibleItemsInfo
-                val first = shown.firstOrNull() ?: return@snapshotFlow -1
-                val total = info.totalItemsCount
-                val atTop = !list.canScrollBackward
-                val atEnd = !list.canScrollForward
-                val done = when {
-                    atTop -> 0f
-                    atEnd -> 1f
-                    else -> (first.index.toFloat() / (total - shown.size + 1).coerceAtLeast(1)).coerceIn(0f, 1f)
-                }
-                val line = info.viewportStartOffset + with(density) { top.toPx() } +
-                    done * (viewH - with(density) { (top + bottom).toPx() })
-                shown.minByOrNull { abs(it.offset + it.size / 2f - line) }?.index ?: -1
-            }.collect { focus.page = it }
-        }
-        LazyColumn(
-            flingBehavior = glideFling(),
-            state = list,
-            contentPadding = PaddingValues(top = top, bottom = bottom, start = sidePad, end = sidePad),
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTapGestures(onDoubleTap = { _ ->
-                        scope.launch {
-                            val target = if (scale > 1.1f) 1f else 2.5f
-                            animate(scale, target, animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f)) { v, _ ->
-                                scale = v; clampOffsets()
-                            }
-                        }
-                    })
-                }
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        do {
-                            val ev = awaitPointerEvent(PointerEventPass.Initial)
-                            val fingers = ev.changes.count { it.pressed }
-                            fingers2 = fingers >= 2
-                            if (fingers >= 2 || scale > 1.01f) {
-                                val zoom = ev.calculateZoom()
-                                val pan = ev.calculatePan()
-                                scale = (scale * zoom).coerceIn(1f, 5f)
-                                offX += pan.x
-                                val wantY = offY + pan.y
-                                val my = (scale - 1f) * viewH / 2f
-                                val clampedY = wantY.coerceIn(-my, my)
-                                val overflow = wantY - clampedY
-                                if (overflow != 0f) list.dispatchRawDelta(-overflow / scale)
-                                offY = clampedY
-                                clampOffsets()
-                                ev.changes.forEach { if (it.positionChanged()) it.consume() }
-                            }
-                        } while (ev.changes.any { it.pressed })
-                        fingers2 = false
-                        if (scale < 1.03f) { scale = 1f; offX = 0f; offY = 0f }
-                    }
-                }
-                .graphicsLayer {
-                    scaleX = scale; scaleY = scale
-                    translationX = offX; translationY = offY
-                },
-        ) {
-            val count = p?.sizes?.size ?: 1
-            items(count, key = { it }) { i ->
-                val (w, h) = p?.sizes?.getOrNull(i) ?: (1 to 1414)
-                val ratio = if (p == null) 0.7071f else w.toFloat() / h
-                val f = if (p == null || p.first(i)) 6.dp else 0.dp
-                val l = if (p == null || p.last(i)) 6.dp else 0.dp
-                val shape = RoundedCornerShape(f, f, l, l)
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = if (l > 0.dp) 10.dp else 0.dp)
-                        .aspectRatio(ratio)
-                        .then(if (i == 0) Modifier.sharedEl("thumb-${doc.id}") else Modifier)
-                        .shadow(if (f > 0.dp && l > 0.dp) 2.dp else 0.dp, shape)
-                        .clip(shape)
-                        .background(Color.White),
-                ) {
-                    if (i == 0) DocThumb(doc, Modifier.fillMaxSize(), corner = 0.dp)
-                    if (p != null) PdfPage(p, i, renderW, pageWidthPx)
-                    clips[i]?.forEach { c -> key(c) { SlideClipView(doc.file, c, focus) } }
-                }
-            }
-        }
-        PageIndicator(list, pdf?.sizes?.size ?: 0, bottom)
-    }
-}
-
-@Composable
-private fun PasswordPrompt(doc: Doc, top: Dp, problem: String?, checking: Boolean, onUnlock: (String) -> Unit) {
-    var text by remember(doc.id) { mutableStateOf("") }
-    var show by remember { mutableStateOf(false) }
-    val go = { if (text.isNotEmpty() && !checking) onUnlock(text) }
-    Column(
-        Modifier.fillMaxSize().padding(top = top).imePadding().verticalScroll(rememberScrollState()).padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.height(32.dp))
-        Icon(Icons.Rounded.Lock, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(16.dp))
-        Text("This PDF is locked", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
-        Spacer(Modifier.height(6.dp))
-        Text("Enter its password to read it.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(20.dp))
-        OutlinedTextField(
-            value = text, onValueChange = { text = it }, singleLine = true,
-            label = { Text("Password") },
-            isError = problem != null,
-            supportingText = problem?.let { { Text(it) } },
-            visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { go() }),
-            trailingIcon = {
-                IconButton(onClick = { show = !show }) {
-                    Icon(if (show) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (show) "Hide password" else "Show password")
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(16.dp))
-        Button(onClick = go, enabled = text.isNotEmpty() && !checking, shape = RoundedCornerShape(14.dp)) {
-            Text(if (checking) "Unlocking…" else "Unlock")
-        }
-    }
-}
-
-@Composable
-private fun PdfPage(p: PdfDoc, i: Int, w: Int, baseW: Int) {
-    // Show the sharp version if ready, otherwise the base one, never blank once rendered.
-    var bmp by remember(p, i) { mutableStateOf(p.cached(i, w) ?: p.cached(i, baseW)) }
-    LaunchedEffect(p, i, w) {
-        if (bmp == null || bmp!!.width != w) {
-            if (w != baseW && bmp == null) bmp = p.render(i, baseW)
-            if (w != baseW) delay(120) // still pinching: wait for the size to settle
-            p.render(i, w)?.let { bmp = it }
-        }
-    }
-    bmp?.let {
-        Image(it.asImageBitmap(), null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
-    }
-}
-
-@Composable
-private fun BoxScope.PageIndicator(list: LazyListState, total: Int, bottom: Dp) {
-    if (total <= 1) return
-    val page by remember { derivedStateOf { if (!list.canScrollForward && list.canScrollBackward) total else (list.firstVisibleItemIndex + 1).coerceAtMost(total) } }
-    var visible by remember { mutableStateOf(true) }
-    LaunchedEffect(page, list.isScrollInProgress) {
-        visible = true
-        if (!list.isScrollInProgress) { delay(1400); visible = false }
-    }
-    AnimatedVisibility(
-        visible, enter = fadeIn(), exit = fadeOut(),
-        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottom + 8.dp),
-    ) {
-        Text(
-            "$page / $total",
-            style = MaterialTheme.typography.labelLarge,
-            color = Color.White,
-            modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.65f))
-                .padding(horizontal = 14.dp, vertical = 7.dp),
-        )
     }
 }
 
@@ -644,7 +337,7 @@ private fun HtmlView(file: File, top: Dp, bottom: Dp) {
 
 /** The phone's own exact copy (LibreOffice engine); the simple web rebuild only if that isn't possible. */
 @Composable
-private fun PhoneCopyView(doc: Doc, top: Dp, bottom: Dp) {
+private fun PhoneCopyView(doc: Doc, reader: Reader, top: Dp, bottom: Dp) {
     if (!OfficeEngine.supports(doc)) { PhoneRebuildView(doc, top, bottom); return }
     val ctx = LocalContext.current
     val result by produceState<Result<File?>?>(null, doc.file) { value = Result.success(OfficeEngine.pdf(ctx, doc)) }
@@ -658,7 +351,7 @@ private fun PhoneCopyView(doc: Doc, top: Dp, bottom: Dp) {
             Spacer(Modifier.height(12.dp))
             Text("Preparing document…", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        pdf != null -> PdfView(doc, pdf, top, bottom)
+        pdf != null -> PdfView(doc, pdf, reader, top, bottom)
         doc.ext in PHONE_REBUILD_EXTS -> PhoneRebuildView(doc, top, bottom)
         else -> NoPreview(doc, top)
     }
@@ -676,6 +369,7 @@ val PHONE_REBUILD_EXTS = setOf("docx", "xlsx", "xlsm", "xls", "ods", "csv", "ppt
 @Composable
 private fun PhoneRebuildView(doc: Doc, top: Dp, bottom: Dp) {
     var loading by remember { mutableStateOf(true) }
+    val back = MaterialTheme.colorScheme.background.toArgb()
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { c ->
@@ -687,7 +381,7 @@ private fun PhoneRebuildView(doc: Doc, top: Dp, bottom: Dp) {
                     settings.displayZoomControls = false
                     settings.useWideViewPort = true
                     settings.loadWithOverviewMode = false
-                    setBackgroundColor(AColor.parseColor("#232A2E"))
+                    setBackgroundColor(back)
                     addJavascriptInterface(object {
                         @android.webkit.JavascriptInterface
                         fun done(ok: Boolean) { post { loading = false } }
@@ -760,7 +454,7 @@ private fun PlainTextView(doc: Doc, top: Dp, bottom: Dp) {
 }
 
 @Composable
-private fun NoPreview(doc: Doc, top: Dp) {
+internal fun NoPreview(doc: Doc, top: Dp) {
     val ctx = LocalContext.current
     Column(
         Modifier.fillMaxSize().padding(top = top, start = 40.dp, end = 40.dp),

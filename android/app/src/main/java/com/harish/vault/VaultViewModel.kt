@@ -16,12 +16,17 @@ import java.io.File
 @Immutable
 data class CategoryInfo(val name: String, val count: Int, val newest: Long, /** Its newest documents. */ val top: List<Doc>)
 
-val CATEGORY_ORDER = listOf(
-    "New", "Exams & Results", "Timetables", "Circulars & Notices", "Question Papers",
-    "Notes & Study Material", "Assignments & Lab", "Syllabus", "Certificates",
-    "Fees & Payments", "Forms & Applications", "Placements & Internships",
-    "Events & Clubs", "Personal", "Other",
+/** Subjects first (same names as laptop/vault/config.py), then everything else. */
+val SUBJECTS = listOf("Mathematics", "Chemistry", "EC", "AI", "C Programming", "Kannada", "Design Thinking", "Other Subjects")
+
+val CATEGORY_ORDER = listOf("New") + SUBJECTS + listOf(
+    "Timetables", "Exams & Results", "Courses & Certificates", "Circulars & Notices", "Projects & Hackathons",
+    "Events & Clubs", "Student Lists", "Admissions", "Fees & Payments", "Forms & Applications",
+    "Placements & Internships", "Personal", "Other",
 )
+
+/** What a document inside a subject is, in the order the filters show them. */
+val DOC_TYPES = listOf("Question Banks", "Notes", "Lab & Assignments", "Syllabus")
 
 /** Which documents the app shows. */
 enum class Show(val label: String) { ALL("All"), CLAUDE("Renamed by Claude"), RAW("Not renamed yet") }
@@ -42,7 +47,13 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     var loading by mutableStateOf(false); private set
     var loaded by mutableStateOf(false); private set
 
+    /** Where a shortcut wants to go: "search", "scan", "favorites" or "doc:<key>". */
+    var wanted by mutableStateOf<String?>(null)
+
+    init { viewModelScope.launch(Dispatchers.IO) { if (hasPermission) runCatching { Bin.tidy() } } }
+
     private var stamp = -1L
+    private var again = false
 
     fun onResume() {
         hasPermission = Environment.isExternalStorageManager()
@@ -61,7 +72,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh(force: Boolean = true) {
         val r = root
-        if (loading) return
+        if (loading) { again = again || force; return }
         val newStamp = if (r != null) Library.indexStamp(r) else Library.phoneStamp()
         if (!force && loaded && newStamp == stamp) return
         loading = true
@@ -73,6 +84,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             applyShow()
             loading = false
             loaded = true
+            if (again) { again = false; refresh() }
         }
     }
 
@@ -81,6 +93,33 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         show = s
         Library.prefs(getApplication()).edit().putString("show", s.name).apply()
         applyShow()
+    }
+
+    // ---------------------------------------------------------------- changes made on the phone
+
+    /** Runs a file operation off the main thread, then lists the library again. [done] gets how many files worked. */
+    private fun change(docs: List<Doc>, done: (Int) -> Unit, op: (Doc) -> Boolean) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { docs.count { d -> runCatching { op(d) }.getOrDefault(false) } }
+            done(ok)
+            refresh()
+        }
+    }
+
+    fun rename(d: Doc, title: String, done: (Int) -> Unit) = root?.let { r -> change(listOf(d), done) { Shelf.rename(r, it, title) } }
+    fun move(docs: List<Doc>, folder: String, done: (Int) -> Unit) = root?.let { r -> change(docs, done) { Shelf.move(r, it, folder) } }
+    fun bin(docs: List<Doc>, done: (Int) -> Unit) = change(docs, done) { Bin.put(it) }
+    fun restore(items: List<Bin.Item>, done: (Int) -> Unit) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { items.count { runCatching { Bin.restore(it) }.getOrDefault(false) } }
+            done(ok)
+            refresh()
+        }
+    }
+
+    /** Copies phone files into the synced "waiting" folder; Claude on the laptop names and sorts them. */
+    fun sendToLaptop(docs: List<Doc>, done: (Int) -> Unit) = root?.let { r ->
+        change(docs, done) { d -> Shelf.toLaptop(r, d.file, d.original.ifBlank { d.file.name }) != null }
     }
 
     private fun applyShow() {

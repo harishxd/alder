@@ -1,5 +1,13 @@
 package com.harish.vault.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import com.harish.vault.DOC_TYPES
+import com.harish.vault.Library
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,8 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +57,18 @@ private val FILTERS = listOf(null, Kind.PDF, Kind.WORD, Kind.SHEET, Kind.SLIDES,
 fun SearchScreen(vm: VaultViewModel, onOpen: (Doc) -> Unit, onBack: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var kind by remember { mutableStateOf<Kind?>(null) }
+    var folder by remember { mutableStateOf<String?>(null) }
+    var type by remember { mutableStateOf<String?>(null) }
+    var days by remember { mutableIntStateOf(0) }
+    val ctx = LocalContext.current
+    val prefs = remember { Library.prefs(ctx) }
+    var past by remember { mutableStateOf(prefs.getString("searches", "").orEmpty().split('\n').filter { it.isNotBlank() }) }
+    fun keep(q: String) {
+        val t = q.trim()
+        if (t.length < 2) return
+        past = (listOf(t) + past.filter { !it.equals(t, true) }).take(8)
+        prefs.edit().putString("searches", past.joinToString("\n")).apply()
+    }
     var hits by remember { mutableStateOf<List<Hit>>(emptyList()) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -58,9 +76,9 @@ fun SearchScreen(vm: VaultViewModel, onOpen: (Doc) -> Unit, onBack: () -> Unit) 
     val accent = MaterialTheme.colorScheme.primary
 
     LaunchedEffect(Unit) { delay(480); focus.requestFocus() } // after the slide-in, so the keyboard never fights the animation
-    LaunchedEffect(query, kind, vm.docs) {
+    LaunchedEffect(query, kind, folder, type, days, vm.docs) {
         if (query.isNotEmpty()) delay(45)
-        hits = withContext(Dispatchers.Default) { Search.run(vm.docs, query, kind) }
+        hits = withContext(Dispatchers.Default) { Search.run(vm.docs, query, kind, folder, type, if (days == 0) 0 else System.currentTimeMillis() - days * 86_400_000L) }
         list.scrollToItem(0)
     }
     val words = remember(query) { Search.words(query) }
@@ -93,7 +111,7 @@ fun SearchScreen(vm: VaultViewModel, onOpen: (Doc) -> Unit, onBack: () -> Unit) 
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onBackground),
                         cursorBrush = SolidColor(accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); keep(query) }),
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     )
                 }
@@ -111,6 +129,14 @@ fun SearchScreen(vm: VaultViewModel, onOpen: (Doc) -> Unit, onBack: () -> Unit) 
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            item {
+                Pick(folder ?: "Any folder", folder != null, listOf(null to "Any folder") + vm.categories.map { it.name to it.name }) { folder = it }
+            }
+            item { Pick(type ?: "Any kind", type != null, listOf(null to "Any kind") + DOC_TYPES.map { it to it }) { type = it } }
+            item {
+                val names = listOf(0 to "Any time", 1 to "Today", 7 to "Last 7 days", 30 to "Last month", 180 to "Last 6 months")
+                Pick(names.first { it.first == days }.second, days != 0, names) { days = it }
+            }
             items(FILTERS) { k ->
                 SoftChip(
                     k?.label ?: "All", kind == k, { kind = k },
@@ -130,14 +156,33 @@ fun SearchScreen(vm: VaultViewModel, onOpen: (Doc) -> Unit, onBack: () -> Unit) 
                     Text("Try a subject name, a date or fewer words.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
-                LazyColumn(
-            flingBehavior = glideFling(),
+                Box { LazyColumn(
+                    flingBehavior = glideFling(),
                     state = list,
                     contentPadding = PaddingValues(
                         bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp,
                     ),
                     modifier = Modifier.fillMaxSize(),
                 ) {
+                    if (query.isEmpty() && past.isNotEmpty()) {
+                        item(key = "past") {
+                            Column(Modifier.padding(bottom = 8.dp)) {
+                                Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Searched before", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = { past = emptyList(); prefs.edit().remove("searches").apply() }) { Text("Clear") }
+                                }
+                                past.forEach { q ->
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable { query = q; keyboard?.hide() }.padding(horizontal = 20.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Rounded.History, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(q, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(start = 14.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (query.isNotEmpty()) {
                         item(key = "count") {
                             Text(
@@ -152,11 +197,24 @@ fun SearchScreen(vm: VaultViewModel, onOpen: (Doc) -> Unit, onBack: () -> Unit) 
                         val snip = remember(h, words) {
                             if (h.snippet.isBlank()) null else AnnotatedOrPlain(highlight(h.snippet, words, accent))
                         }
-                        DocRow(h.doc, { keyboard?.hide(); onOpen(it) },
+                        DocRow(h.doc, { keyboard?.hide(); keep(query); onOpen(it) },
                             Modifier.padding(horizontal = 16.dp, vertical = 5.dp).animateItem(), snippet = snip)
                     }
                 }
+                FastScrollbar(rememberScrollPort(list), bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 8.dp) }
             }
+        }
+    }
+}
+
+/** A filter chip with a list to choose from. */
+@Composable
+private fun <T> Pick(label: String, on: Boolean, choices: List<Pair<T, String>>, onPick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        SoftChip(label, on, { open = true }, icon = Icons.Rounded.ArrowDropDown, iconTint = MaterialTheme.colorScheme.onSurfaceVariant)
+        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp)) {
+            choices.forEach { (v, t) -> DropdownMenuItem(text = { Text(t) }, onClick = { open = false; onPick(v) }) }
         }
     }
 }

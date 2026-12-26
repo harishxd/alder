@@ -29,6 +29,14 @@ import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.rounded.AddToHomeScreen
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.foundation.shape.CircleShape
+import com.harish.vault.Reading
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -227,9 +235,9 @@ fun SoftChip(label: String, selected: Boolean, onClick: () -> Unit, icon: ImageV
 @Composable
 private fun StarDot(modifier: Modifier = Modifier) {
     Box(
-        modifier.size(24.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF232A2E)),
+        modifier.size(24.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer),
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Rounded.Star, "Favorite", Modifier.size(16.dp), tint = Color(0xFFDBBC7F)) }
+    ) { Icon(Icons.Rounded.Star, "Favorite", Modifier.size(16.dp), tint = StarColor) }
 }
 
 @Composable
@@ -248,9 +256,9 @@ fun ClaudeBadge() {
 @Composable
 fun ClaudeDot(modifier: Modifier = Modifier) {
     Box(
-        modifier.size(24.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFE69875)),
+        modifier.size(24.dp).clip(RoundedCornerShape(12.dp)).background(ClaudeColor),
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Rounded.AutoAwesome, "Renamed by Claude", Modifier.size(14.dp), tint = Color(0xFF232A2E)) }
+    ) { Icon(Icons.Rounded.AutoAwesome, "Renamed by Claude", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.background) }
 }
 
 // ------------------------------------------------------------- doc card / row
@@ -267,6 +275,7 @@ fun DocCard(doc: Doc, onOpen: (Doc) -> Unit, modifier: Modifier = Modifier) {
             )
             if (doc.claude) ClaudeDot(Modifier.align(Alignment.TopEnd).padding(6.dp))
             if (Favorites.has(doc)) StarDot(Modifier.align(Alignment.TopStart).padding(6.dp))
+            ReadLine(doc)
             DocMenu(doc, menu) { menu = false }
         }
         Spacer(Modifier.height(8.dp))
@@ -290,12 +299,15 @@ private fun Modifier.card() = this
     .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)
 
 @Composable
-fun DocRow(doc: Doc, onOpen: (Doc) -> Unit, modifier: Modifier = Modifier, snippet: AnnotatedOrPlain? = null) {
+fun DocRow(
+    doc: Doc, onOpen: (Doc) -> Unit, modifier: Modifier = Modifier, snippet: AnnotatedOrPlain? = null,
+    ticked: Boolean? = null, onSelect: (() -> Unit)? = null,
+) {
     var menu by remember { mutableStateOf(false) }
     Row(
         modifier
             .fillMaxWidth()
-            .pressable(scaleTo = 0.975f, onLongClick = { menu = true }) { onOpen(doc) }
+            .pressable(scaleTo = 0.975f, onLongClick = { if (ticked == null) menu = true else onSelect?.invoke() }) { if (ticked == null) onOpen(doc) else onSelect?.invoke() }
             .clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(10.dp),
@@ -303,7 +315,8 @@ fun DocRow(doc: Doc, onOpen: (Doc) -> Unit, modifier: Modifier = Modifier, snipp
     ) {
         Box {
             DocThumb(doc, Modifier.size(54.dp, 70.dp).heroThumb(doc), corner = 10.dp, iconSize = 22.dp)
-            DocMenu(doc, menu) { menu = false }
+            if (ticked != null) Tick(ticked)
+            DocMenu(doc, menu, onSelect) { menu = false }
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
@@ -338,14 +351,15 @@ fun DocRow(doc: Doc, onOpen: (Doc) -> Unit, modifier: Modifier = Modifier, snipp
 
 /** Samsung Notes-style card: a big first-page preview, then just the name and date. */
 @Composable
-fun DocGridCard(doc: Doc, onOpen: (Doc) -> Unit, modifier: Modifier = Modifier) {
+fun DocGridCard(doc: Doc, onOpen: (Doc) -> Unit, modifier: Modifier = Modifier, ticked: Boolean? = null, onSelect: (() -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
-    Column(modifier.pressable(scaleTo = 0.97f, onLongClick = { menu = true }) { onOpen(doc) }.card()) {
+    Column(modifier.pressable(scaleTo = 0.97f, onLongClick = { if (ticked == null) menu = true else onSelect?.invoke() }) { if (ticked == null) onOpen(doc) else onSelect?.invoke() }.card()) {
         Box {
             DocThumb(doc, Modifier.fillMaxWidth().aspectRatio(0.75f), corner = 12.dp, iconSize = 40.dp)
             if (doc.claude) ClaudeDot(Modifier.align(Alignment.TopEnd).padding(8.dp))
             if (Favorites.has(doc)) StarDot(Modifier.align(Alignment.TopStart).padding(8.dp))
-            DocMenu(doc, menu) { menu = false }
+            if (ticked == null) ReadLine(doc) else Tick(ticked)
+            DocMenu(doc, menu, onSelect) { menu = false }
         }
         Spacer(Modifier.height(8.dp))
         Text(
@@ -370,58 +384,58 @@ class AnnotatedOrPlain(val text: androidx.compose.ui.text.AnnotatedString) {
 }
 
 @Composable
-fun DocMenu(doc: Doc, expanded: Boolean, onDismiss: () -> Unit) {
+fun DocMenu(doc: Doc, expanded: Boolean, onSelect: (() -> Unit)? = null, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    DropdownMenu(expanded, onDismiss, shape = RoundedCornerShape(16.dp)) {
+    val vm = LocalVault.current
+    var renaming by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf(false) }
+    var info by remember { mutableStateOf(false) }
+    if (info) InfoSheet(doc) { info = false }
+    if (renaming) RenameDialog(doc) { renaming = false }
+    if (moving) MoveSheet(listOf(doc)) { moving = false }
+    if (!expanded) return
+    DropdownMenu(true, onDismiss, shape = RoundedCornerShape(16.dp)) {
+        @Composable fun line(text: String, icon: ImageVector, tint: Color? = null, go: () -> Unit) = DropdownMenuItem(
+            text = { Text(text) }, leadingIcon = { Icon(icon, null, tint = tint ?: LocalContentColor.current) }, onClick = { onDismiss(); go() },
+        )
+        if (onSelect != null) line("Select", Icons.Rounded.CheckCircle, go = onSelect)
         val fav = Favorites.has(doc)
-        DropdownMenuItem(
-            text = { Text(if (fav) "Remove from favorites" else "Add to favorites") },
-            leadingIcon = { Icon(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, null, tint = StarColor) },
-            onClick = { onDismiss(); Favorites.toggle(ctx, doc) },
-        )
-        DropdownMenuItem(
-            text = { Text("Open with…") }, leadingIcon = { Icon(Icons.Rounded.OpenInNew, null) },
-            onClick = { onDismiss(); openWith(ctx, doc) },
-        )
-        DropdownMenuItem(
-            text = { Text("Share") }, leadingIcon = { Icon(Icons.Rounded.Share, null) },
-            onClick = { onDismiss(); share(ctx, doc) },
-        )
-        DropdownMenuItem(
-            text = { Text(doc.file.name, maxLines = 2, style = MaterialTheme.typography.bodySmall) },
-            leadingIcon = { Icon(Icons.Rounded.Info, null) }, enabled = false, onClick = {},
-        )
+        line(if (fav) "Remove from favorites" else "Add to favorites", if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, StarColor) { Favorites.toggle(ctx, doc) }
+        line("Share", Icons.Rounded.Share) { share(ctx, listOf(doc)) }
+        line("Open with…", Icons.Rounded.OpenInNew) { openWith(ctx, doc) }
+        if (doc.file.path.startsWith("/storage")) line("Add to home screen", Icons.Rounded.AddToHomeScreen) { pinToHome(ctx, doc) }
+        if (vm != null && doc.inLibrary) {
+            line("Rename", Icons.Rounded.DriveFileRenameOutline) { renaming = true }
+            line("Move to folder", Icons.AutoMirrored.Rounded.DriveFileMove) { moving = true }
+            line("Move to bin", Icons.Rounded.DeleteOutline, MaterialTheme.colorScheme.error) { toBin(vm, ctx, listOf(doc)) }
+        }
+        line("Information", Icons.Rounded.Info) { info = true }
     }
+}
+
+/** How far a document has been read, along the bottom of its picture. */
+@Composable
+private fun BoxScope.ReadLine(doc: Doc) {
+    val p = Reading.place(doc) ?: return
+    if (p.total < 2) return
+    val c = MaterialTheme.colorScheme
+    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(8.dp).height(5.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.28f))) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(p.part).background(c.primary, RoundedCornerShape(50)))
+    }
+}
+
+/** Ticking documents in a folder. */
+@Composable
+private fun BoxScope.Tick(on: Boolean) {
+    val c = MaterialTheme.colorScheme
+    Box(Modifier.matchParentSize().background(if (on) c.primary.copy(alpha = 0.22f) else Color.Transparent))
+    Icon(
+        if (on) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, if (on) "Selected" else "Not selected",
+        Modifier.align(Alignment.BottomEnd).padding(6.dp).size(28.dp).background(c.surfaceContainer, CircleShape), tint = if (on) c.primary else c.onSurfaceVariant,
+    )
 }
 
 // ------------------------------------------------------------- actions & formatting
-
-private fun uriFor(ctx: Context, doc: Doc) =
-    FileProvider.getUriForFile(ctx, "com.harish.vault.files", doc.file)
-
-fun mime(doc: Doc): String =
-    MimeTypeMap.getSingleton().getMimeTypeFromExtension(doc.ext.lowercase()) ?: "application/octet-stream"
-
-fun openWith(ctx: Context, doc: Doc) {
-    val i = Intent(Intent.ACTION_VIEW).setDataAndType(uriFor(ctx, doc), mime(doc))
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    try {
-        // Alder itself can open these types too: leave it out of its own list.
-        ctx.startActivity(
-            Intent.createChooser(i, "Open with")
-                .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(ctx, OpenActivity::class.java))),
-        )
-    } catch (e: ActivityNotFoundException) {
-        Toast.makeText(ctx, "No app can open this file", Toast.LENGTH_SHORT).show()
-    }
-}
-
-fun share(ctx: Context, doc: Doc) {
-    val i = Intent(Intent.ACTION_SEND).setType(mime(doc))
-        .putExtra(Intent.EXTRA_STREAM, uriFor(ctx, doc))
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    ctx.startActivity(Intent.createChooser(i, doc.title))
-}
 
 private val dayFmt = SimpleDateFormat("d MMM", Locale.getDefault())
 private val yearFmt = SimpleDateFormat("d MMM yyyy", Locale.getDefault())

@@ -36,7 +36,7 @@ object Incoming {
      * Copies the file into the app's cache (the other app's permission is temporary, and PDFs need a
      * real file), works out its type and returns it ready for the viewer. Blocking: call off the main thread.
      */
-    fun load(ctx: Context, uri: Uri, intentType: String?): Doc {
+    fun load(ctx: Context, uri: Uri, intentType: String?, lookup: Boolean = true): Doc {
         val cr = ctx.contentResolver
         var name = ""
         runCatching {
@@ -72,7 +72,7 @@ object Incoming {
             preview = null, text = "", original = file.name,
         )
         // Word/Excel/PowerPoint: if the laptop already made an exact copy of this very file, show that one.
-        return if (doc.kind == Kind.WORD || doc.kind == Kind.SHEET || doc.kind == Kind.SLIDES) inLibrary(ctx, doc) ?: doc else doc
+        return if (lookup && (doc.kind == Kind.WORD || doc.kind == Kind.SHEET || doc.kind == Kind.SLIDES)) inLibrary(ctx, doc) ?: doc else doc
     }
 
     private fun fromMime(type: String?): String? {

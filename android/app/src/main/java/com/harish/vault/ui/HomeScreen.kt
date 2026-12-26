@@ -1,5 +1,10 @@
 package com.harish.vault.ui
 
+import com.harish.vault.Reading
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
@@ -54,10 +59,16 @@ fun HomeScreen(
     onFavorites: () -> Unit,
     onThemes: () -> Unit,
     onSettings: () -> Unit,
+    onClean: () -> Unit,
+    onBin: () -> Unit,
+    onScan: () -> Unit,
 ) {
     val list = rememberLazyListState()
     val collapsed by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 120 } }
-    val recent = remember(vm.docs) { vm.docs.take(24) }
+    var opened by rememberSaveable { mutableStateOf(false) }
+    // Newest first, or what was opened last; the order holds still while the row is on screen.
+    val recent = remember(vm.docs, opened, if (opened) Reading.places.size else 0) { if (opened) Reading.opened(vm.docs, 24) else vm.docs.take(24) }
+    val row = rememberLazyListState()
 
     Box(Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = vm.loading && vm.loaded, onRefresh = { vm.refresh() }) {
@@ -80,7 +91,7 @@ fun HomeScreen(
                             )
                         }
                         DarkButton()
-                        HomeMenu(onFavorites, onThemes, onSettings)
+                        HomeMenu(vm.readerMode, onScan, onFavorites, onClean, onBin, onThemes, onSettings)
                     }
                 }
                 item(key = "search") {
@@ -101,10 +112,19 @@ fun HomeScreen(
                         }
                     }
                 }
-                if (recent.isNotEmpty()) {
-                    item(key = "recent-title") { SectionTitle("Recent", Modifier.padding(top = 4.dp, bottom = 12.dp)) }
+                if (recent.isNotEmpty() || opened) {
+                    item(key = "recent-title") {
+                        SectionTitle("Recent", Modifier.padding(top = 4.dp, bottom = 12.dp)) {
+                            Switch2("New", "Opened", opened) { opened = it }
+                        }
+                    }
                     item(key = "recent") {
-                        LazyRow(
+                        LaunchedEffect(opened) { row.scrollToItem(0) }
+                        if (recent.isEmpty()) Text(
+                            "Documents you open will show here.", style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
+                        ) else LazyRow(
+                            state = row,
             flingBehavior = glideFling(),
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -139,6 +159,8 @@ fun HomeScreen(
             }
         }
         CompactBar("Alder", collapsed)
+        val insets = WindowInsets.systemBars.asPaddingValues()
+        FastScrollbar(rememberScrollPort(list), top = insets.calculateTopPadding() + 56.dp, bottom = insets.calculateBottomPadding() + 12.dp)
     }
 }
 
@@ -157,16 +179,36 @@ private fun DarkButton() {
     }
 }
 
-/** The three lines at the top right: Favorites, Themes and Settings. */
+/** Two words to choose between, small enough to sit beside a title. */
 @Composable
-private fun HomeMenu(onFavorites: () -> Unit, onThemes: () -> Unit, onSettings: () -> Unit) {
+private fun Switch2(a: String, b: String, second: Boolean, onChange: (Boolean) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Row(Modifier.background(c.surfaceContainer, RoundedCornerShape(50)).padding(3.dp)) {
+        listOf(a to false, b to true).forEach { (t, v) ->
+            val on = second == v
+            Text(
+                t, style = MaterialTheme.typography.labelLarge, color = if (on) c.onSecondaryContainer else c.onSurfaceVariant,
+                modifier = Modifier.pressable { onChange(v) }.background(if (on) c.secondaryContainer else Color.Transparent, RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** The three lines at the top right. */
+@Composable
+private fun HomeMenu(
+    reader: Boolean, onScan: () -> Unit, onFavorites: () -> Unit, onClean: () -> Unit, onBin: () -> Unit, onThemes: () -> Unit, onSettings: () -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) {
             Icon(Icons.Rounded.Menu, "Menu", Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onBackground)
         }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp)) {
+            MenuLine("Scan a document", Icons.Rounded.DocumentScanner, MaterialTheme.colorScheme.primary) { open = false; onScan() }
             MenuLine("Favorites", Icons.Rounded.Star, StarColor) { open = false; onFavorites() }
+            if (!reader) MenuLine("Clean up", Icons.Rounded.CleaningServices, MaterialTheme.colorScheme.secondary) { open = false; onClean() }
+            if (!reader) MenuLine("Bin", Icons.Rounded.DeleteOutline, MaterialTheme.colorScheme.onSurfaceVariant) { open = false; onBin() }
             MenuLine("Themes", Icons.Rounded.Palette, MaterialTheme.colorScheme.primary) { open = false; onThemes() }
             MenuLine("Settings", Icons.Rounded.Settings, MaterialTheme.colorScheme.onSurfaceVariant) { open = false; onSettings() }
         }

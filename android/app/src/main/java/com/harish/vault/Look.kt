@@ -13,12 +13,21 @@ enum class Style(val label: String, val about: String) {
     STACK("Stack", "Folders in a pile, with your pages sliding out as you scroll"),
 }
 
+/** The colour themes. All of them have a light and a dark side (see ui/Palettes.kt). */
+enum class Palette(val label: String) {
+    ALDER("Alder"), CRIMSON("Crimson"), ROSE("Rosé Pine"), CATPPUCCIN("Catppuccin"), GRUVBOX("Gruvbox"),
+    KANAGAWA("Kanagawa"), NORD("Nord"), TOKYO("Tokyo Night"), MIDNIGHT("Midnight"),
+}
+
 enum class Mode(val label: String) { LIGHT("Light"), DARK("Dark"), PHONE("Same as phone") }
 
 /** The look the user picked, remembered between starts and shared by both windows of the app. */
 object Look {
     var style by mutableStateOf(Style.TILES); private set
     var mode by mutableStateOf(Mode.PHONE); private set
+    var palette by mutableStateOf(Palette.ALDER); private set
+    /** Folders as a list instead of big pages. */
+    var rows by mutableStateOf(false); private set
     private var ready = false
 
     private fun prefs(ctx: Context) = Library.prefs(ctx)
@@ -27,7 +36,19 @@ object Look {
         if (ready) return
         ready = true
         style = runCatching { Style.valueOf(prefs(ctx).getString("style", null)!!) }.getOrDefault(Style.TILES)
+        palette = runCatching { Palette.valueOf(prefs(ctx).getString("palette", null)!!) }.getOrDefault(Palette.ALDER)
+        rows = prefs(ctx).getBoolean("rows", false)
         mode = runCatching { Mode.valueOf(prefs(ctx).getString("mode", null)!!) }.getOrDefault(Mode.PHONE)
+    }
+
+    fun chooseRows(ctx: Context, on: Boolean) {
+        rows = on
+        prefs(ctx).edit().putBoolean("rows", on).apply()
+    }
+
+    fun choose(ctx: Context, p: Palette) {
+        palette = p
+        prefs(ctx).edit().putString("palette", p.name).apply()
     }
 
     fun choose(ctx: Context, s: Style) {
